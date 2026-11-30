@@ -33,3 +33,15 @@ def test_raw_insert_needs_only_the_required_columns(db):
                     " VALUES ('arian_boundera','button',now())")
     row = BounceNotice.objects.get(gmail_message_id="m9")
     assert (row.status_code, row.match_rule, row.lead_id) == ("", "", None) and row.created_at
+
+def test_bounce_notice_has_no_database_foreign_keys(db):
+    if connection.vendor != "postgresql":
+        pytest.skip("constraints are checked by the isolated dashboard PostgreSQL suite")
+    with connection.cursor() as cur:
+        cur.execute("SELECT count(*) FROM information_schema.table_constraints"
+                    " WHERE table_name = 'email_bounces_bouncenotice' AND constraint_type = 'FOREIGN KEY'")
+        assert cur.fetchone()[0] == 0
+        cur.execute("SELECT count(*) FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid"
+                    " WHERE c.conname LIKE 'email_bounc%'"
+                    " AND t.relname NOT IN ('email_bounces_bouncenotice', 'email_bounces_bouncescan')")
+        assert cur.fetchone()[0] == 0

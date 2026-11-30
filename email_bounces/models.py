@@ -34,16 +34,32 @@ class BounceNotice(models.Model):
     original_message_id = models.CharField(max_length=998, db_default="")
     original_subject = models.CharField(max_length=300, db_default="")
     lead = models.ForeignKey(
-        "crm.Lead", null=True, on_delete=models.SET_NULL, related_name="bounce_notices"
+        "crm.Lead",
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="bounce_notices",
+        db_constraint=False,
     )
     delivery = models.ForeignKey(
-        "linkedin.OutboundDelivery", null=True, on_delete=models.SET_NULL, related_name="bounce_notices"
+        "linkedin.OutboundDelivery",
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="bounce_notices",
+        db_constraint=False,
     )
     message = models.ForeignKey(
-        "crm.Message", null=True, on_delete=models.SET_NULL, related_name="bounce_notices"
+        "crm.Message",
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="bounce_notices",
+        db_constraint=False,
     )
     campaign = models.ForeignKey(
-        "linkedin.Campaign", null=True, on_delete=models.SET_NULL, related_name="bounce_notices"
+        "linkedin.Campaign",
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="bounce_notices",
+        db_constraint=False,
     )
     match_rule = models.CharField(max_length=16, choices=MATCH_RULE_CHOICES, db_default="")
     created_at = models.DateTimeField(db_default=Now())
