@@ -117,7 +117,7 @@ def gmail_send(
             body="Body",
             sent_at=sent_at,
             thread_external_id=f"{mailbox}:{thread}",
-            raw={"rfc_message_id": rfc_id, "delivery_id": delivery.id},
+            raw={"rfc_message_id": rfc_id, "delivery_id": delivery.id, "enrollment_id": enrollment.id},
         )
     return delivery
 

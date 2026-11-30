@@ -161,9 +161,14 @@ def _match_one(cur, mailbox: str, notice: dict) -> dict | None:
             SELECT m.id AS message_id, m.lead_id AS lead_id,
                    d.id AS delivery_id, deal.campaign_id AS campaign_id
             FROM crm_message m
-            LEFT JOIN linkedin_outbounddelivery d ON d.id::text = m.raw->>'delivery_id'
-            LEFT JOIN linkedin_campaignmessageenrollment e ON e.id = d.enrollment_id
-            LEFT JOIN crm_deal deal ON deal.id = e.deal_id
+            LEFT JOIN (
+                linkedin_outbounddelivery d
+                JOIN linkedin_campaignmessageenrollment e ON e.id = d.enrollment_id
+                JOIN crm_deal deal ON deal.id = e.deal_id
+            ) ON d.id::text = m.raw->>'delivery_id'
+              AND d.channel = 'gmail'
+              AND d.enrollment_id::text = m.raw->>'enrollment_id'
+              AND deal.lead_id = m.lead_id
             WHERE m.source = 'gmail' AND m.direction = 'outbound'
               AND starts_with(m.external_id, %s)
               AND btrim(m.raw->>'rfc_message_id', '<> ') = %s
@@ -193,9 +198,16 @@ def _match_one(cur, mailbox: str, notice: dict) -> dict | None:
             if hit:
                 cur.execute(
                     "SELECT id FROM crm_message WHERE source = 'gmail' AND direction = 'outbound' "
-                    "AND thread_external_id = %s AND raw->>'delivery_id' = %s "
+                    "AND thread_external_id = %s AND lead_id = %s AND raw->>'delivery_id' = %s "
+                    "AND raw->>'enrollment_id' = (SELECT enrollment_id::text "
+                    "FROM linkedin_outbounddelivery WHERE id = %s) "
                     "ORDER BY sent_at DESC, id DESC LIMIT 1",
-                    (prefix + notice["gmail_thread_id"], str(hit["delivery_id"])),
+                    (
+                        prefix + notice["gmail_thread_id"],
+                        hit["lead_id"],
+                        str(hit["delivery_id"]),
+                        hit["delivery_id"],
+                    ),
                 )
                 message = cur.fetchone()
                 return {**hit, "message_id": message["id"] if message else None, "match_rule": "thread"}

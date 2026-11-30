@@ -92,6 +92,54 @@ def test_shared_address_links_latest_sender_or_nobody(pg):
     assert BounceNotice.objects.get().delivery_id == newest.id
 
 
+def _drip_message(lead, *, delivery_id, rfc_id):
+    from crm.models import Message
+
+    return Message.objects.create(
+        lead=lead,
+        source=Message.Source.GMAIL,
+        external_id=f"arian_boundera:drip-{delivery_id}",
+        direction=Message.Direction.OUTBOUND,
+        sender="Arian",
+        body="Body",
+        sent_at=T0 - timedelta(days=1),
+        thread_external_id="arian_boundera:tD",
+        raw={"rfc_message_id": rfc_id, "delivery_id": delivery_id},
+    )
+
+
+def _assert_message_and_lead_only(lead, message):
+    n = BounceNotice.objects.get()
+    assert (n.match_rule, n.lead_id, n.message_id) == ("message_id", lead.id, message.id)
+    assert n.delivery_id is None and n.campaign_id is None
+
+
+def test_rule_1_ignores_a_drip_message_whose_delivery_number_collides(pg):
+    other = b.person(b.campaign("C-other"), email="other@example.com")
+    unrelated = b.gmail_send(other, sent_at=T0 - timedelta(days=2))
+    drip_lead = b.person(b.campaign("C-drip", bound=False), email="pat@example.com")
+    msg = _drip_message(drip_lead.lead, delivery_id=unrelated.id, rfc_id="<drip@mail.gmail.com>")
+    store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed(msgid="drip@mail.gmail.com"))
+    store.match_unmatched(pg, "arian_boundera")
+    _assert_message_and_lead_only(drip_lead.lead, msg)
+
+
+def test_rule_1_ignores_a_delivery_that_belongs_to_another_lead(pg):
+    from crm.models import Message
+
+    c = b.campaign("C1")
+    other = b.person(c, email="other@example.com")
+    unrelated = b.gmail_send(other, sent_at=T0 - timedelta(days=2))
+    d = b.person(c, email="pat@example.com")
+    own = b.gmail_send(d, sent_at=T0 - timedelta(days=1), rfc_id="<own@mail.gmail.com>")
+    msg = Message.objects.get(raw__delivery_id=own.id)
+    msg.raw = {**msg.raw, "delivery_id": unrelated.id}  # number collision; enrollment ids differ
+    msg.save()
+    store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed(msgid="own@mail.gmail.com"))
+    store.match_unmatched(pg, "arian_boundera")
+    _assert_message_and_lead_only(d.lead, msg)
+
+
 def test_unknown_recipient_stays_stored_and_unlinked(pg):
     store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed("stranger@example.com"))
     assert store.match_unmatched(pg, "arian_boundera") == 0
