@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "linkedin",
     "drip.apps.DripConfig",
     "email_assets.apps.EmailAssetsConfig",
+    "email_bounces.apps.EmailBouncesConfig",
 ]
 
 MIDDLEWARE = [
