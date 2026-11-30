@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import httpx
+import psycopg
 
 from campaign_dashboard import config, store
 from campaign_dashboard.bounce_parser import parse_bounce
@@ -26,7 +27,7 @@ class ScanResult:
     error: str = ""
 
 
-def run_scan(conn, *, mailbox, trigger, gmail, now, commit) -> ScanResult:
+def run_scan(conn, *, mailbox, trigger, gmail, now, commit, rollback) -> ScanResult:
     box = config.MAILBOXES[mailbox]
     scan_id, refused = store.begin_scan(conn, mailbox, trigger, now)
     commit()
@@ -62,6 +63,14 @@ def run_scan(conn, *, mailbox, trigger, gmail, now, commit) -> ScanResult:
     except (GmailAuthError, WrongMailbox, httpx.HTTPError) as exc:
         finish(type(exc).__name__)
         return ScanResult(mailbox, "error", error=type(exc).__name__, **counts)
+    except psycopg.Error as exc:
+        # the transaction is aborted: discard it, then close the row without the lost work
+        rollback()
+        counts["stored"] = counts["matched"] = 0
+        finish(type(exc).__name__)
+        if isinstance(exc, psycopg.OperationalError):
+            return ScanResult(mailbox, "error", error=type(exc).__name__, **counts)
+        raise
     except Exception as exc:
         finish(type(exc).__name__)
         raise
@@ -74,6 +83,7 @@ def scan_all(connect, *, trigger, env, now, http_factory=httpx.Client) -> list[S
     client_id = env.get("GMAIL_READONLY_CLIENT_ID", "")
     client_secret = env.get("GMAIL_READONLY_CLIENT_SECRET", "")
     results = []
+    held: Exception | None = None
     for box in config.MAILBOXES.values():
         token = env.get(box.token_env, "")
         if not (client_id and client_secret and token):
@@ -87,9 +97,21 @@ def scan_all(connect, *, trigger, env, now, http_factory=httpx.Client) -> list[S
             with connect() as conn:
                 results.append(
                     run_scan(
-                        conn, mailbox=box.key, trigger=trigger, gmail=gmail, now=now, commit=conn.commit
+                        conn,
+                        mailbox=box.key,
+                        trigger=trigger,
+                        gmail=gmail,
+                        now=now,
+                        commit=conn.commit,
+                        rollback=conn.rollback,
                     )
                 )
+        except psycopg.OperationalError as exc:
+            results.append(ScanResult(box.key, "error", error=type(exc).__name__))
+        except Exception as exc:
+            held = held or exc
         finally:
             http.close()
+    if held is not None:
+        raise held
     return results

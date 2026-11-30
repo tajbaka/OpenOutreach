@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import psycopg
 import pytest
 
 from campaign_dashboard import config, scan, store
@@ -51,9 +52,15 @@ def three_messages():
     }
 
 
-def run(pg, gmail, *, now=T0, trigger="schedule"):
+def run(pg, gmail, *, now=T0, trigger="schedule", rollback=lambda: None):
     return scan.run_scan(
-        pg, mailbox="arian_boundera", trigger=trigger, gmail=gmail, now=now, commit=lambda: None
+        pg,
+        mailbox="arian_boundera",
+        trigger=trigger,
+        gmail=gmail,
+        now=now,
+        commit=lambda: None,
+        rollback=rollback,
     )
 
 
@@ -130,6 +137,9 @@ class FakeConn:
     def commit(self):
         pass
 
+    def rollback(self):
+        pass
+
 
 class FakeHttp:
     def __init__(self):
@@ -143,6 +153,7 @@ def test_scan_all_reports_unconfigured_mailboxes_and_isolates_failures(monkeypat
     calls, conns, https = [], [], []
 
     def fake_run_scan(conn, *, mailbox, **kw):
+        assert callable(kw["rollback"])
         calls.append(mailbox)
         return scan.ScanResult(mailbox, "error", error="GmailAuthError")
 
@@ -174,3 +185,91 @@ def test_scan_all_reports_unconfigured_mailboxes_and_isolates_failures(monkeypat
     results = scan.scan_all(connect, trigger="schedule", env=env, now=T0, http_factory=http_factory)
     assert [r.mailbox for r in results] == ["arian_boundera", "eddy_boundera"]
     assert all(c.closed for c in conns) and all(h.closed for h in https)
+
+
+def test_database_error_rolls_back_before_closing_the_scan_row_then_propagates(pg, monkeypatch):
+    calls = []
+
+    def rollback():
+        # the scan row must still be open when the transaction is rolled back
+        calls.append(BounceScan.objects.get().finished_at)
+
+    def boom(conn, mailbox):
+        raise psycopg.errors.UndefinedColumn("x")
+
+    monkeypatch.setattr(store, "match_unmatched", boom)
+    deal = b.person(b.campaign("C1"), email="pat.lee@example.com")
+    b.gmail_send(deal, sent_at=SENT, rfc_id="<CAExample123@mail.gmail.com>")
+    with pytest.raises(psycopg.errors.UndefinedColumn):
+        run(pg, FakeGmail(messages=three_messages()), rollback=rollback)
+    assert calls == [None]
+    row = BounceScan.objects.get()
+    assert row.finished_at is not None and row.error == "UndefinedColumn"
+    assert (row.stored, row.matched) == (0, 0)
+
+
+def test_operational_error_is_an_error_result_after_rollback(pg, monkeypatch):
+    calls = []
+
+    def boom(*args, **kwargs):
+        raise psycopg.OperationalError("x")
+
+    monkeypatch.setattr(store, "insert_notice", boom)
+    result = run(pg, FakeGmail(messages=three_messages()), rollback=lambda: calls.append(1))
+    assert (result.status, result.error) == ("error", "OperationalError")
+    assert calls == [1]
+    row = BounceScan.objects.get()
+    assert row.finished_at is not None and row.error == "OperationalError"
+
+
+ENV = {
+    "GMAIL_READONLY_CLIENT_ID": "cid",
+    "GMAIL_READONLY_CLIENT_SECRET": "cs",
+    config.MAILBOXES["arian_boundera"].token_env: "rt",
+    config.MAILBOXES["eddy_boundera"].token_env: "rt2",
+}
+
+
+def test_scan_all_continues_after_a_connection_failure(monkeypatch):
+    seen = []
+
+    def fake_run_scan(conn, *, mailbox, **kw):
+        seen.append(mailbox)
+        return scan.ScanResult(mailbox, "ok")
+
+    attempts = []
+
+    def connect():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise psycopg.OperationalError("x")
+        return FakeConn()
+
+    monkeypatch.setattr(scan, "run_scan", fake_run_scan)
+    results = scan.scan_all(connect, trigger="schedule", env=ENV, now=T0, http_factory=FakeHttp)
+    assert [(r.mailbox, r.status, r.error) for r in results] == [
+        ("arian_boundera", "error", "OperationalError"),
+        ("eddy_boundera", "ok", ""),
+    ]
+    assert seen == ["eddy_boundera"]
+
+
+def test_scan_all_scans_the_other_mailbox_then_reraises_an_unexpected_error(monkeypatch):
+    seen = []
+    https = []
+
+    def fake_run_scan(conn, *, mailbox, **kw):
+        seen.append(mailbox)
+        if mailbox == "arian_boundera":
+            raise RuntimeError("boom")
+        return scan.ScanResult(mailbox, "ok")
+
+    def http_factory():
+        https.append(FakeHttp())
+        return https[-1]
+
+    monkeypatch.setattr(scan, "run_scan", fake_run_scan)
+    with pytest.raises(RuntimeError):
+        scan.scan_all(lambda: FakeConn(), trigger="schedule", env=ENV, now=T0, http_factory=http_factory)
+    assert seen == ["arian_boundera", "eddy_boundera"]
+    assert all(h.closed for h in https)
