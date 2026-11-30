@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help attach test docker-test stop build up up-view install setup run supervise run-linkedin run-awake admin view selfhost-db-prepare selfhost-db-up selfhost-db-stop selfhost-db-ps selfhost-db-logs selfhost-db-restore-copy
+.PHONY: help attach test docker-test stop build up up-view install setup run supervise run-linkedin run-awake admin dashboard view selfhost-db-prepare selfhost-db-up selfhost-db-stop selfhost-db-ps selfhost-db-logs selfhost-db-restore-copy
 -include compose/.env
 SELFHOST_POSTGRES_BIND ?= 127.0.0.1
 SELFHOST_POSTGRES_PORT ?= 55432
@@ -42,6 +42,9 @@ admin: ## start the Django Admin web server
 	@echo "  No superuser yet? Run: python manage.py createsuperuser"
 	@echo ""
 	python manage.py runserver
+
+dashboard: ## start the campaign dashboard on this computer only (http://localhost:8787/dashboard)
+	.venv/bin/python -m campaign_dashboard.local
 
 # Docker targets
 attach: ## follow the logs of the service

@@ -1,6 +1,6 @@
 """The two HTML documents. Data is rendered with textContent only, never as markup."""
 
-SCHEDULE_LABEL = "Refreshes every hour"
+SCHEDULE_LABEL = "Press Refresh to check Gmail for new bounces"
 
 _STYLE = """
 :root{color-scheme:light dark;--bg:#fafaf9;--fg:#1c1917;--muted:#78716c;--card:#fff;--line:#e7e5e4;--accent:#1d4ed8;--bad:#b91c1c}

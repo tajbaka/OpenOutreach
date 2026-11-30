@@ -1,4 +1,4 @@
-"""Password, session cookie and cron-secret checks. Standard library only."""
+"""Password and session cookie checks. Standard library only."""
 
 import hashlib
 import hmac
@@ -7,7 +7,6 @@ COOKIE_NAME = "oo_dash"
 COOKIE_MAX_AGE = 7 * 24 * 3600
 MIN_PASSWORD_LENGTH = 16
 MIN_COOKIE_SECRET_LENGTH = 32
-_MIN_CRON_SECRET_LENGTH = 16
 
 
 def _equal(left: str, right: str) -> bool:
@@ -40,8 +39,3 @@ def cookie_valid(value: str, secret: str, now: int) -> bool:
         return False
     return int(expiry) >= now
 
-
-def cron_authorized(header: str, secret: str) -> bool:
-    if len(secret) < _MIN_CRON_SECRET_LENGTH:
-        return False
-    return _equal(header, f"Bearer {secret}")

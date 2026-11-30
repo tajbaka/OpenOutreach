@@ -1,8 +1,8 @@
-"""Request router for the dashboard and its scheduled scan. No web framework, no Django.
+"""Request router for the dashboard. No web framework, no Django.
 
 Everything except the login page needs a valid signed cookie. The cookie is read only
 from the request's cookie header. Unexpected exceptions are not caught here: the
-platform answers 500 and nothing from the exception reaches a response body.
+request fails and nothing from the exception reaches a response body.
 """
 
 import dataclasses
@@ -185,17 +185,3 @@ def respond(
         {"setup": True, "schedule": page.SCHEDULE_LABEL, "mailboxes": mailboxes, "campaigns": campaigns},
     )
 
-
-def respond_cron(headers: dict[str, str], *, env, connect, now: datetime, scan=scan_all) -> Response:
-    if not auth.cron_authorized(headers.get("authorization", ""), env.get("CRON_SECRET", "")):
-        return _json(401, {"error": "unauthorized"})
-    if not env.get("DATABASE_URL"):
-        return _json(503, {"error": "not_configured"})
-    try:
-        if not _schema_ready(connect):
-            return _json(200, {"setup": False})
-        results = scan(connect, trigger="schedule", env=env, now=now)
-    except psycopg.OperationalError:
-        return _json(503, {"error": "database_unavailable"})
-    counts = ("mailbox", "status", "listed", "fetched", "stored", "matched", "skipped")
-    return _json(200, {"results": [{k: v for k, v in r.items() if k in counts} for r in _results_json(results)]})

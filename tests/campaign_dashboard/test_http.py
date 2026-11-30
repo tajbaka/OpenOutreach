@@ -16,7 +16,6 @@ ENV = {
     "DASHBOARD_PASSWORD": PASSWORD,
     "DASHBOARD_COOKIE_SECRET": SECRET,
     "DATABASE_URL": "postgresql://x/y",
-    "CRON_SECRET": "k" * 20,
 }
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -91,33 +90,14 @@ def test_refresh_with_missing_tables_reports_not_set_up(rec, monkeypatch):
     assert rec.scans == []
 
 
-def test_cron_with_missing_tables_reports_not_set_up(rec, monkeypatch):
-    monkeypatch.setattr(store, "tables_ready", lambda conn: False)
-    seen = []
-    response = http.respond_cron(
-        {"authorization": "Bearer " + "k" * 20},
-        env=ENV,
-        connect=rec.connect,
-        now=NOW,
-        scan=lambda connect, **kw: seen.append(kw),
-    )
-    assert response.status == 200
-    assert jbody(response) == {"setup": False}
-    assert seen == []
-
-
-def test_refresh_and_cron_report_a_down_database(rec):
+def test_refresh_reports_a_down_database(rec):
     def down():
         raise psycopg.OperationalError("secret detail")
 
     rec.connect = down
-    refresh = call(rec, "POST", "/dashboard?action=refresh", headers={**cookie_header(), "x-dashboard": "1"})
-    cron = http.respond_cron(
-        {"authorization": "Bearer " + "k" * 20}, env=ENV, connect=down, now=NOW, scan=rec.scan
-    )
-    for response in (refresh, cron):
-        assert response.status == 503
-        assert jbody(response) == {"error": "database_unavailable"}
+    response = call(rec, "POST", "/dashboard?action=refresh", headers={**cookie_header(), "x-dashboard": "1"})
+    assert response.status == 503
+    assert jbody(response) == {"error": "database_unavailable"}
     assert rec.scans == []
 
 
@@ -259,23 +239,6 @@ def test_a_cancelled_statement_is_a_503(rec, monkeypatch):
     assert jbody(response) == {"error": "database_unavailable"}
 
 
-@pytest.mark.parametrize("module_name", ["api.dashboard", "api.dashboard_cron"])
-def test_function_connections_are_time_bounded(monkeypatch, module_name):
-    import importlib
-
-    module = importlib.import_module(module_name)
-    seen = []
-    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
-    monkeypatch.setattr(module.psycopg, "connect", lambda url, **kw: seen.append((url, kw)))
-    module._connect()
-    assert seen == [
-        (
-            "postgresql://x/y",
-            {"connect_timeout": 5, "options": "-c statement_timeout=20000 -c lock_timeout=1000"},
-        )
-    ]
-
-
 @pytest.mark.parametrize(
     "bad",
     [{"DASHBOARD_PASSWORD": "short"}, {"DASHBOARD_COOKIE_SECRET": "short"}, {"DATABASE_URL": ""}],
@@ -299,7 +262,6 @@ def test_every_response_forbids_caching(rec, ready):
         call(rec, "DELETE", "/dashboard"),
         call(rec, "POST", "/dashboard", body=b"x" * 5000),
         call(rec, env={}),
-        http.respond_cron({}, env=ENV, connect=rec.connect, now=NOW, scan=rec.scan),
     ]
     for response in cases:
         assert header(response, "Cache-Control") == ["no-store"]
@@ -321,28 +283,6 @@ def test_html_responses_carry_a_strict_content_security_policy(rec):
             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
             "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         ]
-
-
-def test_cron_requires_the_secret_and_runs_a_scheduled_scan(rec):
-    for headers in ({}, {"authorization": "Bearer wrong-secret-value"}):
-        assert http.respond_cron(headers, env=ENV, connect=rec.connect, now=NOW, scan=rec.scan).status == 401
-    assert rec.scans == []
-    seen = []
-
-    def scan(connect, **kw):
-        seen.append(kw)
-        return [ScanResult("a", "error", error="GmailAuthError", stored=3)]
-
-    response = http.respond_cron(
-        {"authorization": "Bearer " + "k" * 20}, env=ENV, connect=rec.connect, now=NOW, scan=scan
-    )
-    assert response.status == 200
-    assert seen[0]["trigger"] == "schedule"
-    assert jbody(response) == {
-        "results": [
-            {"mailbox": "a", "status": "error", "listed": 0, "fetched": 0, "stored": 3, "matched": 0, "skipped": 0}
-        ]
-    }
 
 
 def test_page_copy():
@@ -391,12 +331,13 @@ def test_page_never_builds_markup_from_data():
             assert banned not in document
 
 
-def test_vercel_config_routes_and_schedules_the_dashboard():
+def test_schedule_label_says_there_is_no_schedule():
+    assert page.SCHEDULE_LABEL == "Press Refresh to check Gmail for new bounces"
+
+
+def test_vercel_config_carries_nothing_for_the_dashboard():
     config = json.loads((ROOT / "vercel.json").read_text())
-    assert config["functions"]["api/dashboard.py"] == {"maxDuration": 300}
-    assert config["functions"]["api/dashboard_cron.py"] == {"maxDuration": 300}
-    assert config["rewrites"] == [{"source": "/dashboard", "destination": "/api/dashboard"}]
-    assert config["schedules"] == {
-        "bounce-scan": {"schedule": "7 * * * *", "path": "/api/dashboard_cron", "requestMethod": "GET"}
-    }
+    assert "rewrites" not in config
+    assert "schedules" not in config
+    assert not [name for name in config["functions"] if "dashboard" in name]
     assert {"api/slack_enrich.py", "api/rb2b_webhook.py"} <= set(config["functions"])

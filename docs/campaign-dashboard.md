@@ -1,8 +1,33 @@
 # Campaign dashboard
 
-A password-protected page at `/dashboard` on the existing Vercel project. It shows, for each campaign, the LinkedIn funnel and the email funnel, including how many people hit a hard bounce.
+A page that runs only on the owner's own computer. It shows, for each campaign, the LinkedIn funnel and the email funnel, including how many people hit a hard bounce. Nothing dashboard-related runs on Vercel.
 
-**Status: not live.** The code is written and tested, but nothing works until the rollout steps below are done. Each step needs the owner's go-ahead. Until the variables are set the page answers "The dashboard is not configured yet.", and until the migration reaches the database the data views answer `{"setup": false}`.
+## Start it
+
+```bash
+make dashboard
+```
+
+or, with every option:
+
+```bash
+.venv/bin/python -m campaign_dashboard.local --port 8787 --env-file .env --gmail-dir data/gmail
+```
+
+The defaults are port `8787`, the repository's `.env` and the repository's `data/gmail`. Then open `http://localhost:8787/dashboard`. Press Ctrl-C to stop it.
+
+On start it prints the address, whether a Gmail key file was found for Arian's mailbox and for Eddy's mailbox, and that it is reachable only from this computer. It prints no address, token, client id or database URL.
+
+## What it reads and writes
+
+- The database address is `DATABASE_URL` from the environment, or else from the `.env` file. No other value is taken from that file, and nothing is added to the process environment.
+- The Gmail keys are the existing sender token files on this computer, `data/gmail/arian_boundera-token.json` and `data/gmail/eddy_boundera-token.json`. It reads their client id, client secret and refresh token, opens them read-only, and never writes or refreshes them; the short-lived access token stays in memory. A missing file, or one without those three values, leaves that mailbox out and Refresh reports it as not configured. If the two files use different OAuth clients it refuses to start. Google credentials never leave this computer.
+- Those token files carry the senders' wider scopes, but the dashboard only ever sends read requests to Gmail: `GET` on `gmail.googleapis.com`, plus the token `POST` to `oauth2.googleapis.com`.
+- It writes only to `email_bounces_bouncenotice` and `email_bounces_bouncescan`.
+
+## Access
+
+The server listens on `127.0.0.1` only and answers only requests whose `Host` is `localhost:<port>` or `127.0.0.1:<port>` (anything else gets 403, which also stops other web pages reaching it through DNS rebinding). Because only this computer can reach it, there is no password: each run generates its own random password and cookie secret, never prints them, and signs every request in itself.
 
 ## What the page shows
 
@@ -46,99 +71,28 @@ A notice that matches nobody stays stored with no links.
 
 ## Scans
 
-- Hourly, from the Vercel schedule `bounce-scan` (`7 * * * *`) calling `/api/dashboard_cron` with the bearer secret `CRON_SECRET`.
-- On demand, from the Refresh button. A mailbox is refused with "running" while a scan is open and with "cooldown" for 120 seconds after a scan starts. A scan open longer than 600 seconds is closed as abandoned.
+- There is no schedule. Bounces update when Refresh is pressed.
+- A mailbox is refused with "running" while a scan is open and with "cooldown" for 120 seconds after a scan starts. A scan open longer than 600 seconds is closed as abandoned.
 - At most 400 new messages per mailbox per scan. A scan that stops at the cap reports `capped`; press Refresh again.
 - A database error rolls back the uncommitted work and still closes the scan record. One mailbox failing does not stop the other.
-- Every database statement from the two functions is limited to 20 seconds and waits at most 1 second for a lock; a cancelled statement answers 503.
-- A token Google rejects, or a token for the wrong address, records an error for that mailbox only; the page says which mailbox needs reconnecting.
-
-## Vercel variables
-
-Seven are new; `DATABASE_URL` already exists. Add the new ones for Production as sensitive values. They are Vercel-only and are not in `linkedin/env_spec.py` or `.env.example`.
-
-| Variable | Notes |
-|---|---|
-| `DATABASE_URL` | Existing. |
-| `DASHBOARD_PASSWORD` | At least 16 characters. |
-| `DASHBOARD_COOKIE_SECRET` | At least 32 characters. The sign-in cookie it signs lasts seven days. |
-| `CRON_SECRET` | At least 16 characters. Vercel sends it as the bearer token on scheduled calls. |
-| `GMAIL_READONLY_CLIENT_ID` | From the read-only OAuth client. |
-| `GMAIL_READONLY_CLIENT_SECRET` | From the same client. |
-| `GMAIL_READONLY_REFRESH_TOKEN_ARIAN_BOUNDERA` | Printed name from the consent command. |
-| `GMAIL_READONLY_REFRESH_TOKEN_EDDY_BOUNDERA` | Same, for Eddy's mailbox. |
-
-Generate the password, cookie secret and schedule secret locally and never paste them into chat or a tracked file:
-
-```bash
-.venv/bin/python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-## Rollout (every step needs the owner's go-ahead)
-
-Do not do any of these without being told to at that step.
-
-1. Check before the first push. Run these on the branch head: the `dashboard` suite is registered by a later commit and does not exist on the first commit.
-
-   ```bash
-   .venv/bin/python -m pytest tests/email_bounces -q -p no:cacheprovider
-   LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 .venv/bin/python scripts/qa_campaigns.py --suite dashboard
-   ```
-
-2. First push: the schema only. Merge the migration commits alone to `main` and push. Any push to `main` also triggers a Vercel deploy, and the sender machines pull, migrate and reload their child processes on their own. Do not run `migrate` from another machine unasked.
-3. Confirm the tables exist (read-only):
-
-   ```bash
-   .venv/bin/python manage.py shell -c "from django.db import connection as c; cur=c.cursor(); cur.execute(\"SELECT to_regclass('email_bounces_bouncenotice'), to_regclass('email_bounces_bouncescan')\"); print(cur.fetchone())"
-   ```
-
-   Both names must print, not `None`.
-
-   Then, before the second push, time the campaign list query against the shared database, read-only: run `EXPLAIN (ANALYZE, BUFFERS)` on the queries of `campaign_dashboard.metrics.list_campaigns` (status `all`, 90 days) inside a transaction that is rolled back. Stop and report if any takes more than a few seconds.
-4. Read-only OAuth client (owner, in the existing Google Cloud project): create an OAuth client of type "Desktop app" named `OpenOutreach dashboard (read-only)` and save its JSON as `data/gmail/dashboard-oauth-client.json`. Record here whether the consent screen is in testing mode: in testing mode Google expires refresh tokens after seven days.
-5. Consent, once per mailbox, each owner signing in as that mailbox:
-
-   ```bash
-   .venv/bin/python manage.py dashboard_gmail_consent --account arian_boundera
-   .venv/bin/python manage.py dashboard_gmail_consent --account eddy_boundera
-   ```
-
-   Each run writes `data/gmail/dashboard-readonly-<account>.token` (mode 0600) and prints the variable name and the `vercel env add` line. It refuses the senders' OAuth client (by path or by the same client id in a copy), any scope other than read-only, a missing refresh token, and a Google account outside the chosen mailbox. Signing in with the wrong Google account saves nothing but leaves an unused read-only grant on that account; remove it in Google Account → Security → third-party access (the `OpenOutreach dashboard (read-only)` app).
-6. Set the seven Vercel variables (the printed command for each token, `vercel env add <NAME> production --sensitive` for the rest), then delete the two `.token` files.
-7. Second push: run the full checks on the whole branch, then merge and push.
-
-   ```bash
-   .venv/bin/python -m pytest tests/email_bounces tests/campaign_dashboard tests/test_startup_checks.py -q -p no:cacheprovider
-   LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 .venv/bin/python scripts/qa_campaigns.py --suite dashboard
-   ```
-
-   Confirm the Vercel deployment is Ready and the schedule `bounce-scan` is listed. An hourly schedule is within the free plan's limit. Only if the deployment rejects `schedules`, use `"crons": [{"path": "/api/dashboard_cron", "schedule": "0 12 * * *"}]` in `vercel.json` instead and change `SCHEDULE_LABEL` in `campaign_dashboard/page.py` to "Refreshes once a day".
-8. First Refresh: open `/dashboard`, sign in and press Refresh. Repeat while a mailbox reports `capped`. Press Refresh again after two minutes: no new rows should appear.
-9. Safety checks: signed out, `/dashboard?view=data` returns 401; `/api/dashboard_cron` without the secret returns 401; a Refresh leaves the counts of `linkedin_outbounddelivery` rows by status and `linkedin_task` rows by status unchanged.
-10. Record the consent date here. Eight days later confirm "Last refreshed" is current for both mailboxes. If Google expired the tokens, the consent screen is in testing mode: publish it, then repeat steps 5 and 6.
-
-Consent date: not yet done. Consent screen status: not yet recorded.
-
-## Reconnect a mailbox
-
-When the page says a mailbox needs reconnecting (Google rejected its token, or the token belongs to another address), repeat steps 5 and 6 for that mailbox with `vercel env rm <NAME> production` first, then redeploy so the function sees the new value.
-
-## Turn it off
-
-Delete `DASHBOARD_PASSWORD` in Vercel: the page then answers "not configured" and serves no data. This does not stop the hourly Gmail scan; to stop it, also remove the `bounce-scan` schedule from `vercel.json` or delete `CRON_SECRET` (without it every scheduled call is refused). To remove it fully, delete the `/dashboard` rewrite and the `bounce-scan` schedule from `vercel.json` and remove `api/dashboard.py` and `api/dashboard_cron.py`. The two tables are harmless and can stay.
+- Every database statement is limited to 20 seconds and waits at most 1 second for a lock; a cancelled statement answers 503.
+- A token Google rejects, or a token for the wrong address, records an error for that mailbox only; the page says which mailbox needs reconnecting. Reconnecting means renewing that sender's token file with the project's existing `manage.py gmail_oauth` command; the dashboard never does it.
 
 ## What it never does
 
-- It never sends mail, labels, archives or deletes anything in Gmail. The only Gmail request is `GET` on `gmail.googleapis.com` with the single scope `https://www.googleapis.com/auth/gmail.readonly`; the only other call is the token `POST` to `oauth2.googleapis.com`.
-- It never changes outreach data. Its functions write only to `email_bounces_bouncenotice` and `email_bounces_bouncescan`. It does not stop a sequence, queue or cancel a task, or change a Lead, Deal, delivery or campaign.
-- It never logs or stores a token, and logs carry counts and exception class names only.
-
-The read-only Gmail token is separate from the senders' tokens (`data/gmail/*-token.json`) and lives only in Vercel.
+- It never sends mail, labels, archives or deletes anything in Gmail.
+- It never changes outreach data. It does not stop a sequence, queue or cancel a task, or change a Lead, Deal, delivery or campaign.
+- It never logs or stores a token, and logs carry counts and exception class names only. A failed request prints only its exception class name.
 
 ## Known limits
 
 - Unbound campaigns (no immutable message version) have no per-delivery records, so they show the LinkedIn funnel and the address lookup but no email sent, bounce or reply numbers.
 - A notice matched by address only (rules 3 and 4) can attribute to the wrong campaign when one address was emailed from several. Rule 4 links the person but no campaign.
 - At most 400 new messages are read per mailbox per scan; large backlogs need several Refresh presses.
+- A notice larger than 1 MB is parsed from its first 1 MB only.
 - Notices Gmail does not label as delivery failures, or that look nothing like a delivery report, are not found.
 - Replies are detected from stored messages, so a reply the sync has not stored yet is not counted.
+
+## History
+
+Built on 2026-11-30 as a password-protected Vercel page with an hourly scheduled scan and its own read-only OAuth client. The same day, at the owner's request, it was moved to local-only use: the Vercel functions, the schedule and the consent command were removed. The two bounce tables already exist in the shared database.
