@@ -49,3 +49,37 @@ def test_x_failed_recipients_header_alone_is_enough():
 ])
 def test_classify(action, status, diag, expected):
     assert classify(action, status, diag) == expected
+
+
+import time
+from campaign_dashboard import bounce_parser
+
+
+def _timed(raw, limit):
+    start = time.perf_counter()
+    result = bounce_parser.parse_bounce(raw)
+    assert time.perf_counter() - start < limit
+    return result
+
+
+def test_long_x_failed_recipients_token_is_bounded():
+    raw = b"From: a@example.com\nX-Failed-Recipients: " + b"a" * 200_000 + b"\nContent-Type: text/plain\n\nbody\n"
+    assert _timed(raw, 1) is None
+
+
+def test_long_final_recipient_token_is_bounded():
+    raw = load("hard_no_mailbox.eml").replace(b"Pat.Lee@example.com", b"a" * 200_000)
+    assert _timed(raw, 1) is None
+
+
+def test_oversized_notice_is_rejected():
+    assert bounce_parser.parse_bounce(b"a" * (bounce_parser.MAX_NOTICE_BYTES + 1)) is None
+
+
+def test_deeply_nested_multipart_does_not_raise():
+    depth = 2000
+    raw = b"Content-Type: multipart/report; boundary=b0\n\n"
+    for i in range(depth):
+        raw += f"--b{i}\nContent-Type: multipart/mixed; boundary=b{i + 1}\n\n".encode()
+    assert len(raw) < bounce_parser.MAX_NOTICE_BYTES
+    _timed(raw, 5)

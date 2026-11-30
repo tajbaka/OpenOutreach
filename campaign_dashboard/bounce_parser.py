@@ -7,9 +7,12 @@ import re
 from dataclasses import dataclass
 
 MAX_TEXT = 300
+MAX_NOTICE_BYTES = 1_048_576
+MAX_ADDRESS_FIELD = 320
+MAX_BODY_SCAN = 20_000
 _CODE_RE = re.compile(r"\b[245]\.\d{1,3}\.\d{1,3}\b")
-_ADDR_RE = re.compile(r"[^\s<>;,\"']+@[^\s<>;,\"']+")
-_PARSE_ERRORS = (email.errors.MessageError, LookupError, UnicodeError, ValueError)
+_ADDR_RE = re.compile(r"[^\s<>;,\"'@]{1,64}@[^\s<>;,\"'@]{1,255}")
+_PARSE_ERRORS = (email.errors.MessageError, LookupError, UnicodeError, ValueError, RecursionError)
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,7 @@ def classify(action: str, status: str, diagnostic: str) -> tuple[str, str]:
 
 
 def _address(value: str) -> str:
-    match = _ADDR_RE.search((value or "").split(";", 1)[-1])
+    match = _ADDR_RE.search((value or "")[:MAX_ADDRESS_FIELD].split(";", 1)[-1])
     return match.group(0).strip().lower() if match else ""
 
 
@@ -80,7 +83,7 @@ def _body_text(msg) -> str:
 
 
 def parse_bounce(raw: bytes) -> ParsedBounce | None:
-    if not raw:
+    if not raw or len(raw) > MAX_NOTICE_BYTES:
         return None
     try:
         msg = email.message_from_bytes(raw, policy=email.policy.default)
@@ -101,9 +104,9 @@ def parse_bounce(raw: bytes) -> ParsedBounce | None:
             if not recipient:
                 return None
             body = _body_text(msg)
-            code = _CODE_RE.search(body)
+            code = _CODE_RE.search(body[:MAX_BODY_SCAN])
             status = code.group(0) if code else ""
-            diagnostic = " ".join(body.split())
+            diagnostic = " ".join(body[:MAX_TEXT * 2].split())
         message_id, subject = _original(msg)
     except _PARSE_ERRORS:
         return None
