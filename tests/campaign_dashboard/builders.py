@@ -13,6 +13,7 @@ from linkedin.models import (
     MessageProgram,
     MessageProgramVersion,
     OutboundDelivery,
+    Task,
 )
 from tests.factories import UserFactory
 
@@ -133,3 +134,78 @@ def bounce(mailbox="arian_boundera", **fields):
     )
     values.update(fields)
     return BounceNotice.objects.create(mailbox=mailbox, **values)
+
+
+def owned_by(campaign, username):
+    """Give the campaign's owner an exact username (the default one carries a unique suffix)."""
+    campaign.user.username = username
+    campaign.user.save(update_fields=["username"])
+    return campaign
+
+
+def message(deal, *, source, direction, sent_at):
+    n = next(_counter)
+    return Message.objects.create(
+        lead=deal.lead,
+        source=source,
+        external_id=f"m{n}",
+        direction=direction,
+        sender="Someone",
+        body="Body",
+        sent_at=sent_at,
+    )
+
+
+def inbound_linkedin(deal, *, sent_at):
+    return message(deal, source=Message.Source.LINKEDIN, direction=Message.Direction.INBOUND, sent_at=sent_at)
+
+
+def inbound_gmail(deal, *, sent_at):
+    return message(deal, source=Message.Source.GMAIL, direction=Message.Direction.INBOUND, sent_at=sent_at)
+
+
+def task(deal, task_type, *, status="pending", error="", scheduled_at):
+    return Task.objects.create(
+        task_type=task_type,
+        status=status,
+        scheduled_at=scheduled_at,
+        payload={"deal_id": deal.id, "lead_id": deal.lead_id, "operator": "Arian", "step_index": 0},
+        error=error,
+    )
+
+
+def enrich_email_task(deal, *, scheduled_at, status="pending", error=""):
+    return task(deal, Task.TaskType.ENRICH_EMAIL, status=status, error=error, scheduled_at=scheduled_at)
+
+
+def gmail_followup_task(deal, *, scheduled_at, status="pending", error=""):
+    return task(deal, Task.TaskType.GMAIL_FOLLOW_UP, status=status, error=error, scheduled_at=scheduled_at)
+
+
+def delivery(deal, channel, *, step=0, variant="v1", status="sent", sent_at):
+    """A LinkedIn (or any non-Gmail) delivery row; it records no Message."""
+    enrollment = deal.message_enrollment
+    n = next(_counter)
+    return OutboundDelivery.objects.create(
+        enrollment=enrollment,
+        channel=channel,
+        step_key=f"{channel}-{step + 1}",
+        step_index=step,
+        variant_key=variant,
+        operator=enrollment.operator,
+        scheduled_at=sent_at,
+        frozen_body="Body",
+        render_hash=f"{n:064x}",
+        status=status,
+        sent_at=sent_at if status == "sent" else None,
+    )
+
+
+def linkedin_connect(deal, *, variant="c1", status="sent", sent_at):
+    return delivery(deal, OutboundDelivery.Channel.LINKEDIN_CONNECT, variant=variant, status=status, sent_at=sent_at)
+
+
+def linkedin_followup(deal, *, step=0, variant="f1", status="sent", sent_at):
+    return delivery(
+        deal, OutboundDelivery.Channel.LINKEDIN_FOLLOWUP, step=step, variant=variant, status=status, sent_at=sent_at
+    )
