@@ -9,6 +9,16 @@
     },
     "api/rb2b_webhook.py": {
       "maxDuration": 30
+    },
+    "api/dashboard.py": {
+      "maxDuration": 300
+    },
+    "api/dashboard_cron.py": {
+      "maxDuration": 300
     }
+  },
+  "rewrites": [{ "source": "/dashboard", "destination": "/api/dashboard" }],
+  "schedules": {
+    "bounce-scan": { "schedule": "7 * * * *", "path": "/api/dashboard_cron", "requestMethod": "GET" }
   }
 }
