@@ -75,6 +75,11 @@ def _first(query: dict[str, list[str]], key: str, default: str) -> str:
     return values[0] if values and values[0] != "" else default
 
 
+def _schema_ready(connect) -> bool:
+    with connect() as conn:
+        return store.tables_ready(conn)
+
+
 def _results_json(results) -> list[dict]:
     return [dataclasses.asdict(r) for r in results]
 
@@ -142,6 +147,8 @@ def respond(
         if headers.get("x-dashboard") != "1":
             return _json(400, {"error": "missing_header"})
         try:
+            if not _schema_ready(connect):
+                return _json(200, {"setup": False})
             results = scan(connect, trigger="button", env=env, now=now)
         except psycopg.OperationalError:
             return _json(503, {"error": "database_unavailable"})
@@ -185,6 +192,8 @@ def respond_cron(headers: dict[str, str], *, env, connect, now: datetime, scan=s
     if not env.get("DATABASE_URL"):
         return _json(503, {"error": "not_configured"})
     try:
+        if not _schema_ready(connect):
+            return _json(200, {"setup": False})
         results = scan(connect, trigger="schedule", env=env, now=now)
     except psycopg.OperationalError:
         return _json(503, {"error": "database_unavailable"})

@@ -78,6 +78,49 @@ def header(response, name):
     return [v for k, v in response.headers if k.lower() == name.lower()]
 
 
+@pytest.fixture(autouse=True)
+def tables_exist(monkeypatch):
+    monkeypatch.setattr(store, "tables_ready", lambda conn: True)
+
+
+def test_refresh_with_missing_tables_reports_not_set_up(rec, monkeypatch):
+    monkeypatch.setattr(store, "tables_ready", lambda conn: False)
+    response = call(rec, "POST", "/dashboard?action=refresh", headers={**cookie_header(), "x-dashboard": "1"})
+    assert response.status == 200
+    assert jbody(response) == {"setup": False}
+    assert rec.scans == []
+
+
+def test_cron_with_missing_tables_reports_not_set_up(rec, monkeypatch):
+    monkeypatch.setattr(store, "tables_ready", lambda conn: False)
+    seen = []
+    response = http.respond_cron(
+        {"authorization": "Bearer " + "k" * 20},
+        env=ENV,
+        connect=rec.connect,
+        now=NOW,
+        scan=lambda connect, **kw: seen.append(kw),
+    )
+    assert response.status == 200
+    assert jbody(response) == {"setup": False}
+    assert seen == []
+
+
+def test_refresh_and_cron_report_a_down_database(rec):
+    def down():
+        raise psycopg.OperationalError("secret detail")
+
+    rec.connect = down
+    refresh = call(rec, "POST", "/dashboard?action=refresh", headers={**cookie_header(), "x-dashboard": "1"})
+    cron = http.respond_cron(
+        {"authorization": "Bearer " + "k" * 20}, env=ENV, connect=down, now=NOW, scan=rec.scan
+    )
+    for response in (refresh, cron):
+        assert response.status == 503
+        assert jbody(response) == {"error": "database_unavailable"}
+    assert rec.scans == []
+
+
 @pytest.fixture
 def ready(monkeypatch):
     calls = []

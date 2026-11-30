@@ -276,6 +276,7 @@ APP_HTML = (
         if (!res) { return; }
         clear(out);
         if (res.status !== 200) { out.textContent = "The refresh could not run."; return; }
+        if (res.body.setup === false) { out.textContent = "The dashboard is not set up yet."; return; }
         res.body.results.forEach(function (r) { out.appendChild(el("div", describe(r))); });
         return load();
       })
