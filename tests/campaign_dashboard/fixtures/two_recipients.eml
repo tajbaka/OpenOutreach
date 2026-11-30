@@ -1,0 +1,39 @@
+From: Mail Delivery Subsystem <mailer-daemon@googlemail.com>
+To: ariant@getboundera.com
+Subject: Delivery Status Notification (Failure)
+Date: Mon, 16 Nov 2026 14:05:11 -0800
+Message-ID: <bounce-1@mail.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset="UTF-8"
+
+Address not found. Your message wasn't delivered to pat.lee@example.com.
+
+--b1
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; googlemail.com
+
+Final-Recipient: rfc822; first@example.com
+Action: failed
+Status: 5.1.1
+Diagnostic-Code: smtp; 550 5.1.1 no such user
+
+Final-Recipient: rfc822; second@example.com
+Action: failed
+Status: 5.7.1
+Diagnostic-Code: smtp; 550 5.7.1 blocked
+
+--b1
+Content-Type: message/rfc822
+
+From: Arian <ariant@getboundera.com>
+To: pat.lee@example.com
+Subject: Rev5 deadlines
+Message-ID: <CATwo000@mail.gmail.com>
+
+Body.
+
+--b1--

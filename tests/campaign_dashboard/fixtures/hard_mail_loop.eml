@@ -1,0 +1,32 @@
+From: postmaster@outlook.example.com
+To: ariant@getboundera.com
+Subject: Delivery Status Notification (Failure)
+Date: Mon, 16 Nov 2026 14:05:11 -0800
+Message-ID: <bounce-1@mail.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset="UTF-8"
+
+Address not found. Your message wasn't delivered to pat.lee@example.com.
+
+--b1
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; googlemail.com
+
+Final-Recipient: rfc822; pat.lee@example.com
+Action: failed
+Status: 5.4.14
+Diagnostic-Code: smtp; 554 5.4.14 Hop count exceeded - possible mail loop ATTR34
+
+--b1
+Content-Type: text/rfc822-headers
+
+From: Arian <ariant@getboundera.com>
+To: pat.lee@example.com
+Subject: Rev5 deadlines
+Message-ID: <CALoop456@mail.gmail.com>
+
+--b1--
