@@ -27,7 +27,16 @@ class ScanResult:
     error: str = ""
 
 
-def run_scan(conn, *, mailbox, trigger, gmail, now, commit, rollback) -> ScanResult:
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def run_scan(conn, *, mailbox, trigger, gmail, now, commit, rollback, clock=_utc_now) -> ScanResult:
+    """Scan one mailbox. `now` is the start time; `clock` gives the finish time.
+
+    Each stored notice is committed on its own, so a notice the table refuses
+    (a psycopg.DataError) is rolled back, counted as skipped and never blocks the rest.
+    """
     box = config.MAILBOXES[mailbox]
     scan_id, refused = store.begin_scan(conn, mailbox, trigger, now)
     commit()
@@ -36,7 +45,7 @@ def run_scan(conn, *, mailbox, trigger, gmail, now, commit, rollback) -> ScanRes
     counts = {"listed": 0, "fetched": 0, "stored": 0, "matched": 0, "skipped": 0}
 
     def finish(error: str) -> None:
-        store.finish_scan(conn, scan_id, now=now, error=error, **counts)
+        store.finish_scan(conn, scan_id, now=clock(), error=error, **counts)
         commit()
 
     capped = False
@@ -57,9 +66,17 @@ def run_scan(conn, *, mailbox, trigger, gmail, now, commit, rollback) -> ScanRes
                 counts["skipped"] += 1
                 continue
             received = datetime.fromtimestamp(message.internal_ms / 1000, tz=timezone.utc)
-            if store.insert_notice(conn, mailbox, message.id, message.thread_id, received, parsed):
+            try:
+                inserted = store.insert_notice(conn, mailbox, message.id, message.thread_id, received, parsed)
+            except psycopg.DataError:
+                rollback()
+                counts["skipped"] += 1
+                continue
+            if inserted:
                 counts["stored"] += 1
+                commit()
         counts["matched"] = store.match_unmatched(conn, mailbox)
+        commit()
     except (GmailAuthError, WrongMailbox, httpx.HTTPError) as exc:
         finish(type(exc).__name__)
         return ScanResult(mailbox, "error", error=type(exc).__name__, **counts)

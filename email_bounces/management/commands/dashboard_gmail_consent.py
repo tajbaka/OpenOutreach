@@ -6,6 +6,7 @@ It never reads or writes the sender token files, and never prints the token.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -32,8 +33,31 @@ def _same_file(left: Path, right: Path) -> bool:
     return left.resolve() == right.resolve()
 
 
+def _client_id(path: Path) -> str:
+    """The OAuth client id inside a client JSON file, or "" when it cannot be read."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    section = data.get("installed") or data.get("web") or {}
+    return str(section.get("client_id", "")) if isinstance(section, dict) else ""
+
+
+def _is_senders_client(path: Path, senders: Path) -> bool:
+    if _same_file(path, senders):
+        return True
+    if not (path.is_file() and senders.is_file()):
+        return False
+    client_id = _client_id(path)
+    return bool(client_id) and client_id == _client_id(senders)
+
+
 def _write_private(path: Path, value: str) -> None:
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # a new file is created with mode 0600, so an older looser file never holds the token
+    path.unlink(missing_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as handle:
         handle.write(value)
     os.chmod(path, 0o600)
@@ -58,7 +82,7 @@ class Command(BaseCommand):
 
         data_dir = Path(gmail_auth.GMAIL_DATA_DIR)
         secrets_path = Path(options["client_secrets"] or data_dir / CLIENT_FILE_NAME).expanduser()
-        if _same_file(secrets_path, Path(gmail_auth.DEFAULT_CLIENT_SECRET_PATH)):
+        if _is_senders_client(secrets_path, Path(gmail_auth.DEFAULT_CLIENT_SECRET_PATH)):
             raise CommandError("Use a separate read-only OAuth client, not the senders' client.")
         if not secrets_path.is_file():
             raise CommandError(f"OAuth client JSON not found: {secrets_path}")

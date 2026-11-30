@@ -106,6 +106,21 @@ def known_message_ids(conn, mailbox: str, ids: list[str]) -> set[str]:
         return {row["gmail_message_id"] for row in cur.fetchall()}
 
 
+# Column widths of email_bounces_bouncenotice, applied again here as a second line of defence.
+_NOTICE_WIDTHS = {
+    "mailbox": 32,
+    "gmail_message_id": 64,
+    "gmail_thread_id": 64,
+    "recipient": 320,
+    "kind": 8,
+    "status_code": 16,
+    "reason": 24,
+    "diagnostic": 300,
+    "original_message_id": 998,
+    "original_subject": 300,
+}
+
+
 def insert_notice(
     conn,
     mailbox: str,
@@ -114,25 +129,28 @@ def insert_notice(
     received_at: datetime,
     parsed: ParsedBounce,
 ) -> bool:
+    values = {
+        "mailbox": mailbox,
+        "gmail_message_id": gmail_message_id,
+        "gmail_thread_id": gmail_thread_id,
+        "recipient": parsed.recipient,
+        "kind": parsed.kind,
+        "status_code": parsed.status_code,
+        "reason": parsed.reason,
+        "diagnostic": parsed.diagnostic,
+        "original_message_id": parsed.original_message_id,
+        "original_subject": parsed.original_subject,
+    }
+    fit = {name: (value or "")[: _NOTICE_WIDTHS[name]] for name, value in values.items()}
     with _cursor(conn) as cur:
         cur.execute(
             f"INSERT INTO {_NOTICES} (mailbox, gmail_message_id, gmail_thread_id, received_at, "
             "recipient, kind, status_code, reason, diagnostic, original_message_id, original_subject) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "VALUES (%(mailbox)s, %(gmail_message_id)s, %(gmail_thread_id)s, %(received_at)s, "
+            "%(recipient)s, %(kind)s, %(status_code)s, %(reason)s, %(diagnostic)s, "
+            "%(original_message_id)s, %(original_subject)s) "
             "ON CONFLICT (mailbox, gmail_message_id) DO NOTHING RETURNING id",
-            (
-                mailbox,
-                gmail_message_id,
-                gmail_thread_id,
-                received_at,
-                parsed.recipient,
-                parsed.kind,
-                parsed.status_code,
-                parsed.reason,
-                parsed.diagnostic[:300],
-                parsed.original_message_id,
-                parsed.original_subject[:300],
-            ),
+            {**fit, "received_at": received_at},
         )
         return cur.fetchone() is not None
 

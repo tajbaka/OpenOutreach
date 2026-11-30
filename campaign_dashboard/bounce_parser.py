@@ -9,7 +9,10 @@ from dataclasses import dataclass
 MAX_TEXT = 300
 MAX_NOTICE_BYTES = 1_048_576
 MAX_ADDRESS_FIELD = 320
+MAX_MESSAGE_ID = 998
+MAX_STATUS_CODE = 16
 MAX_BODY_SCAN = 20_000
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CODE_RE = re.compile(r"\b[245]\.\d{1,3}\.\d{1,3}\b")
 _ADDR_RE = re.compile(r"[^\s<>;,\"'@]{1,64}@[^\s<>;,\"'@]{1,255}")
 _PARSE_ERRORS = (email.errors.MessageError, LookupError, UnicodeError, ValueError, RecursionError)
@@ -44,13 +47,27 @@ def classify(action: str, status: str, diagnostic: str) -> tuple[str, str]:
     return kind, "other"
 
 
+def _text(value: str, limit: int) -> str:
+    """One line of printable text: whitespace runs become one space, control characters go."""
+    return _CONTROL_RE.sub("", " ".join(str(value or "").split()))[:limit]
+
+
+def _status_code(*sources: str) -> str:
+    """The first bounded x.y.z code found, so `5.0.0 (permanent failure)` gives `5.0.0`."""
+    for source in sources:
+        match = _CODE_RE.search((source or "")[:MAX_BODY_SCAN])
+        if match:
+            return match.group(0)[:MAX_STATUS_CODE]
+    return ""
+
+
 def _address(value: str) -> str:
     match = _ADDR_RE.search((value or "")[:MAX_ADDRESS_FIELD].split(";", 1)[-1])
-    return match.group(0).strip().lower() if match else ""
+    return _text(match.group(0).lower(), MAX_ADDRESS_FIELD) if match else ""
 
 
 def _clean_id(value: str) -> str:
-    return (value or "").strip().strip("<>").strip()
+    return _text(value, MAX_MESSAGE_ID * 2).strip("<> ")[:MAX_MESSAGE_ID]
 
 
 def _status_blocks(msg) -> list:
@@ -70,7 +87,7 @@ def _original(msg) -> tuple[str, str]:
                 inner = email.message_from_string(str(payload or ""), policy=email.policy.default)
             return (
                 _clean_id(str(inner.get("Message-ID", ""))),
-                " ".join(str(inner.get("Subject", "")).split())[:MAX_TEXT],
+                _text(inner.get("Subject", ""), MAX_TEXT),
             )
     return "", ""
 
@@ -83,10 +100,11 @@ def _body_text(msg) -> str:
 
 
 def parse_bounce(raw: bytes) -> ParsedBounce | None:
-    if not raw or len(raw) > MAX_NOTICE_BYTES:
+    if not raw:
         return None
     try:
-        msg = email.message_from_bytes(raw, policy=email.policy.default)
+        # the status part and the original's headers come before any large attachment
+        msg = email.message_from_bytes(raw[:MAX_NOTICE_BYTES], policy=email.policy.default)
         recipient = action = status = diagnostic = ""
         for block in _status_blocks(msg):
             candidate = _address(str(block.get("Final-Recipient") or block.get("Original-Recipient") or ""))
@@ -96,17 +114,18 @@ def parse_bounce(raw: bytes) -> ParsedBounce | None:
             if block_action not in ("failed", "delayed", ""):
                 continue
             recipient, action = candidate, block_action
-            status = str(block.get("Status", "")).strip()
-            diagnostic = " ".join(str(block.get("Diagnostic-Code", "")).split())
+            diagnostic = _text(str(block.get("Diagnostic-Code", ""))[:MAX_BODY_SCAN], MAX_BODY_SCAN)
+            status = _status_code(str(block.get("Status", "")), diagnostic)
             break
         if not recipient:
             recipient = _address("x;" + str(msg.get("X-Failed-Recipients", "")).split(",")[0])
             if not recipient:
                 return None
+            # a mail server that names the failed address in this header reports a failure
+            action = "failed"
             body = _body_text(msg)
-            code = _CODE_RE.search(body[:MAX_BODY_SCAN])
-            status = code.group(0) if code else ""
-            diagnostic = " ".join(body[:MAX_TEXT * 2].split())
+            status = _status_code(body)
+            diagnostic = _text(body[:MAX_TEXT * 2], MAX_TEXT * 2)
         message_id, subject = _original(msg)
     except _PARSE_ERRORS:
         return None

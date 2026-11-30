@@ -248,7 +248,9 @@ APP_HTML = (
     keys.forEach(function (key) {
       var s = data.mailboxes[key];
       var text = label(MAILBOXES, key) + ": Last refreshed " + when(s.finished_at || s.started_at);
-      if (s.error) { text += " (last scan failed: " + s.error + ")"; }
+      if (s.error === "capped") { text += " (more notices remain; press Refresh again)"; }
+      else if (s.error === "GmailAuthError") { text += " (Gmail access needs to be reconnected)"; }
+      else if (s.error) { text += " (last scan failed)"; }
       scans.appendChild(el("div", text));
     });
     if (!keys.length) { scans.appendChild(el("div", "Last refreshed: never")); }

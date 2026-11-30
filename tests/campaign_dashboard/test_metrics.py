@@ -92,6 +92,41 @@ def test_bounce_without_campaign_link_is_not_counted(pg):
     assert email["hard_bounced"] == 0
 
 
+def test_bounce_whose_lead_no_longer_exists_is_not_counted(pg):
+    c = b.campaign("dangling")
+    deal = b.person(c, email="d@example.com")
+    b.gmail_send(deal, sent_at=T0)
+    b.bounce(lead_id=987654321, campaign=c, kind="hard", match_rule="recipient", received_at=T0 + HOUR)
+
+    email = row_for(pg, c)["email"]
+    detail = metrics.campaign_detail(pg, c.id)
+
+    assert (email["emailed"], email["hard_bounced"], email["delayed"]) == (1, 0, 0)
+    assert detail["bounced"] == []
+    assert [r["hard_bounced"] for r in detail["by_icp"]] == [0]
+
+
+def test_one_lead_in_two_campaigns_bounce_counts_only_where_linked(pg):
+    from crm.models import Deal
+    from linkedin.enums import ProfileState
+    from linkedin.models import CampaignMessageEnrollment
+
+    first, second = b.campaign("first"), b.campaign("second")
+    deal = b.person(first, email="both@example.com")
+    other = Deal.objects.create(lead=deal.lead, campaign=second, state=ProfileState.QUALIFIED)
+    CampaignMessageEnrollment.objects.create(
+        deal=other, message_version=second.active_message_version, audience_key="aud-a", operator="Arian"
+    )
+    b.gmail_send(deal, sent_at=T0)
+    b.gmail_send(other, sent_at=T0 + HOUR)
+    b.bounce(lead=deal.lead, campaign=first, kind="hard", received_at=T0 + 2 * HOUR)
+
+    linked, unlinked = row_for(pg, first)["email"], row_for(pg, second)["email"]
+
+    assert (linked["emailed"], linked["hard_bounced"]) == (1, 1)
+    assert (unlinked["emailed"], unlinked["hard_bounced"]) == (1, 0)
+
+
 def test_held_counts_attachment_holds_only(pg):
     c = b.campaign("held")
     deal = b.person(c, email="h@example.com")

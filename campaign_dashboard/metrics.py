@@ -133,21 +133,35 @@ def list_campaigns(conn, *, sender: str, status: str, days: int | None, now: dat
         for r in _rows(
             conn,
             f"""
-            WITH deals AS (
+            WITH campaign_deals AS (
+                SELECT d.id::text AS deal_id FROM {_DEAL} d WHERE d.campaign_id = ANY(%(ids)s)
+            ),
+            lookups AS (
+                SELECT DISTINCT t.payload->>'deal_id' AS deal_id
+                  FROM linkedin_task t
+                 WHERE t.task_type = 'enrich_email'
+                   AND t.payload->>'deal_id' IN (SELECT deal_id FROM campaign_deals)
+            ),
+            holds AS (
+                SELECT DISTINCT t.payload->>'deal_id' AS deal_id
+                  FROM linkedin_task t
+                 WHERE t.task_type = 'gmail_follow_up' AND t.status = 'pending'
+                   AND t.error LIKE %(hold)s
+                   AND t.payload->>'deal_id' IN (SELECT deal_id FROM campaign_deals)
+            ),
+            deals AS (
                 SELECT d.id, d.campaign_id, COALESCE(l.email, '') <> '' AS has_email,
                        CASE WHEN jsonb_typeof(l.email_providers_tried) = 'array'
                             THEN jsonb_array_length(l.email_providers_tried) ELSE 0 END AS tried,
-                       (EXISTS (SELECT 1 FROM linkedin_task t
-                                 WHERE t.task_type = 'enrich_email' AND t.payload->>'deal_id' = d.id::text)
+                       (lk.deal_id IS NOT NULL
                         OR EXISTS (SELECT 1 FROM {_DELIVERY} o
                                      JOIN {_ENROLL} e ON e.id = o.enrollment_id
                                     WHERE e.deal_id = d.id AND o.channel = 'gmail')) AS reached,
-                       EXISTS (SELECT 1 FROM linkedin_task t
-                                WHERE t.task_type = 'gmail_follow_up' AND t.status = 'pending'
-                                  AND t.payload->>'deal_id' = d.id::text
-                                  AND t.error LIKE %(hold)s) AS held
+                       h.deal_id IS NOT NULL AS held
                   FROM {_DEAL} d
                   JOIN crm_lead l ON l.id = d.lead_id
+                  LEFT JOIN lookups lk ON lk.deal_id = d.id::text
+                  LEFT JOIN holds h ON h.deal_id = d.id::text
                  WHERE d.campaign_id = ANY(%(ids)s)
             )
             SELECT campaign_id,
@@ -190,16 +204,17 @@ def list_campaigns(conn, *, sender: str, status: str, days: int | None, now: dat
         for r in _rows(
             conn,
             f"""
-            SELECT campaign_id,
-                   count(DISTINCT lead_id) FILTER (WHERE kind = 'hard') AS hard_bounced,
-                   count(DISTINCT lead_id) FILTER (
-                       WHERE kind = 'soft' AND NOT EXISTS (
+            SELECT n.campaign_id,
+                   count(DISTINCT n.lead_id) FILTER (WHERE n.kind = 'hard') AS hard_bounced,
+                   count(DISTINCT n.lead_id) FILTER (
+                       WHERE n.kind = 'soft' AND NOT EXISTS (
                            SELECT 1 FROM {_NOTICE} h
                             WHERE h.campaign_id = n.campaign_id AND h.lead_id = n.lead_id
                               AND h.kind = 'hard')) AS delayed
               FROM {_NOTICE} n
-             WHERE campaign_id = ANY(%(ids)s) AND lead_id IS NOT NULL
-             GROUP BY campaign_id
+              JOIN crm_lead l ON l.id = n.lead_id
+             WHERE n.campaign_id = ANY(%(ids)s)
+             GROUP BY n.campaign_id
             """,
             p,
         )

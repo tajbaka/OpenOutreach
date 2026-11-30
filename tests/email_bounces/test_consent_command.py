@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 from types import SimpleNamespace
@@ -34,8 +35,8 @@ class FakeFlow:
 def env(tmp_path, monkeypatch):
     data = tmp_path / "gmail"
     data.mkdir()
-    (data / "dashboard-oauth-client.json").write_text("{}")
-    (data / "oauth-client.json").write_text("{}")
+    (data / "dashboard-oauth-client.json").write_text(json.dumps({"installed": {"client_id": "dashboard.example.com"}}))
+    (data / "oauth-client.json").write_text(json.dumps({"installed": {"client_id": "senders.example.com"}}))
     monkeypatch.setattr("gmail.auth.GMAIL_DATA_DIR", data)
     monkeypatch.setattr("gmail.auth.DEFAULT_CLIENT_SECRET_PATH", data / "oauth-client.json")
     monkeypatch.setattr("google_auth_oauthlib.flow.InstalledAppFlow", FakeFlow)
@@ -111,3 +112,30 @@ def test_refuses_an_unknown_account(env):
     with pytest.raises(CommandError):
         run("--account", "nobody")
     assert not FakeFlow.started
+
+
+def test_refuses_a_copy_of_the_senders_oauth_client(env, tmp_path):
+    copy = tmp_path / "elsewhere" / "client.json"
+    copy.parent.mkdir()
+    copy.write_text((env / "oauth-client.json").read_text())
+    with pytest.raises(CommandError):
+        run("--account", "arian_boundera", "--client-secrets", str(copy))
+    assert not FakeFlow.started
+
+
+def test_private_write_never_exposes_the_token_under_a_looser_existing_mode(tmp_path, monkeypatch):
+    token = tmp_path / TOKEN_NAME
+    token.write_text("an older and longer token value")
+    os.chmod(token, 0o644)
+    modes = []
+    real_fdopen = os.fdopen
+
+    def fdopen(descriptor, *args, **kwargs):
+        modes.append(stat.S_IMODE(os.fstat(descriptor).st_mode))
+        return real_fdopen(descriptor, *args, **kwargs)
+
+    monkeypatch.setattr(consent.os, "fdopen", fdopen)
+    consent._write_private(token, SECRET)
+    assert modes == [0o600]
+    assert token.read_text() == SECRET
+    assert stat.S_IMODE(os.stat(token).st_mode) == 0o600

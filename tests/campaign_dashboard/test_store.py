@@ -1,11 +1,13 @@
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 from campaign_dashboard import store
-from campaign_dashboard.bounce_parser import ParsedBounce
+from campaign_dashboard.bounce_parser import ParsedBounce, parse_bounce
 from email_bounces.models import BounceNotice, BounceScan
 from tests.campaign_dashboard import builders as b
 
 T0 = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def parsed(recipient="pat@example.com", msgid="", kind="hard"):
@@ -145,3 +147,55 @@ def test_unknown_recipient_stays_stored_and_unlinked(pg):
     assert store.match_unmatched(pg, "arian_boundera") == 0
     n = BounceNotice.objects.get()
     assert (n.lead_id, n.campaign_id, n.match_rule) == (None, None, "")
+
+
+def test_insert_stores_a_parse_of_a_hostile_notice(pg):
+    raw = (FIXTURES / "hard_no_mailbox.eml").read_bytes()
+    raw = raw.replace(b"Status: 5.1.1", b"Status: 5.0.0 (permanent failure)\x00")
+    raw = raw.replace(b"<CAExample123@mail.gmail.com>", b"<" + b"m" * 2000 + b"\x00@mail.gmail.com>")
+    raw = raw.replace(b"smtp; 550-5.1.1 The", b"smtp; 550\x00-5.1.1 The" + b" word" * 200)
+    raw = raw.replace(b"Subject: Rev5 deadlines", b"Subject: Rev5\x00 " + b"x" * 500)
+    assert store.insert_notice(pg, "arian_boundera", "g1", "t1", T0, parse_bounce(raw)) is True
+    n = BounceNotice.objects.get()
+    assert n.status_code == "5.0.0"
+    assert "\x00" not in n.diagnostic + n.original_subject + n.original_message_id
+    assert (len(n.original_message_id), len(n.diagnostic), len(n.original_subject)) == (998, 300, 300)
+
+
+def test_insert_truncates_every_value_to_its_column(pg):
+    over = ParsedBounce(
+        "p@" + "d" * 400, "hard", "5.1.1" + "9" * 30, "no_such_mailbox", "x" * 400, "m" * 1200, "s" * 400
+    )
+    assert store.insert_notice(pg, "a" * 40, "g" * 80, "t" * 80, T0, over) is True
+    n = BounceNotice.objects.get()
+    assert (len(n.mailbox), len(n.gmail_message_id), len(n.gmail_thread_id), len(n.recipient)) == (32, 64, 64, 320)
+    assert (len(n.status_code), len(n.diagnostic), len(n.original_message_id), len(n.original_subject)) == (
+        16, 300, 998, 300,
+    )
+
+
+def test_tables_ready_in_the_suite(pg):
+    assert store.tables_ready(pg) is True
+
+
+def test_last_scans_returns_the_latest_scan_per_mailbox(pg):
+    first, _ = store.begin_scan(pg, "arian_boundera", "schedule", T0)
+    store.finish_scan(
+        pg, first, now=T0 + timedelta(minutes=1), listed=1, fetched=1, stored=1, matched=0, skipped=0,
+        error="GmailAuthError",
+    )
+    later, _ = store.begin_scan(pg, "arian_boundera", "button", T0 + timedelta(hours=1))
+    store.finish_scan(
+        pg, later, now=T0 + timedelta(hours=1, minutes=2), listed=4, fetched=4, stored=3, matched=2, skipped=1
+    )
+    scans = store.last_scans(pg)
+    # a mailbox that never scanned is absent; the page lists only the mailboxes it receives
+    assert scans == {
+        "arian_boundera": {
+            "started_at": T0 + timedelta(hours=1),
+            "finished_at": T0 + timedelta(hours=1, minutes=2),
+            "error": "",
+            "stored": 3,
+            "triggered_by": "button",
+        }
+    }

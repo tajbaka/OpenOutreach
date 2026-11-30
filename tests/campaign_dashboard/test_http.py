@@ -249,6 +249,33 @@ def test_database_down_is_a_503(rec):
     assert b"secret detail" not in response.body
 
 
+def test_a_cancelled_statement_is_a_503(rec, monkeypatch):
+    def slow(conn, **kwargs):
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(metrics, "list_campaigns", slow)
+    response = call(rec, path="/dashboard?view=data", headers=cookie_header())
+    assert response.status == 503
+    assert jbody(response) == {"error": "database_unavailable"}
+
+
+@pytest.mark.parametrize("module_name", ["api.dashboard", "api.dashboard_cron"])
+def test_function_connections_are_time_bounded(monkeypatch, module_name):
+    import importlib
+
+    module = importlib.import_module(module_name)
+    seen = []
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    monkeypatch.setattr(module.psycopg, "connect", lambda url, **kw: seen.append((url, kw)))
+    module._connect()
+    assert seen == [
+        (
+            "postgresql://x/y",
+            {"connect_timeout": 5, "options": "-c statement_timeout=20000 -c lock_timeout=1000"},
+        )
+    ]
+
+
 @pytest.mark.parametrize(
     "bad",
     [{"DASHBOARD_PASSWORD": "short"}, {"DASHBOARD_COOKIE_SECRET": "short"}, {"DATABASE_URL": ""}],
@@ -319,8 +346,19 @@ def test_cron_requires_the_secret_and_runs_a_scheduled_scan(rec):
 
 
 def test_page_copy():
-    for text in ("not tracked per campaign", "The dashboard is not set up yet", "inferred", "Refresh", "Last refreshed"):
+    for text in (
+        "not tracked per campaign",
+        "The dashboard is not set up yet",
+        "inferred",
+        "Refresh",
+        "Last refreshed",
+        "more notices remain; press Refresh again",
+        "Gmail access needs to be reconnected",
+        "last scan failed",
+    ):
         assert text in page.APP_HTML
+    # the "Last refreshed" line never shows an exception class name
+    assert "+ s.error" not in page.APP_HTML
     for document in (page.APP_HTML, page.LOGIN_HTML):
         assert not re.search(r"https?://", document)
 

@@ -222,6 +222,49 @@ def test_operational_error_is_an_error_result_after_rollback(pg, monkeypatch):
     assert row.finished_at is not None and row.error == "OperationalError"
 
 
+def test_a_notice_the_table_refuses_is_skipped_and_the_scan_continues(pg, monkeypatch):
+    events = []
+    real_insert = store.insert_notice
+
+    def insert(conn, mailbox, message_id, *args):
+        events.append(("insert", message_id))
+        if message_id == "m1":
+            raise psycopg.DataError("value too long")
+        return real_insert(conn, mailbox, message_id, *args)
+
+    monkeypatch.setattr(store, "insert_notice", insert)
+    gmail = FakeGmail(messages={k: v for k, v in three_messages().items() if k in ("m1", "m2")})
+    result = scan.run_scan(
+        pg,
+        mailbox="arian_boundera",
+        trigger="schedule",
+        gmail=gmail,
+        now=T0,
+        commit=lambda: events.append("commit"),
+        rollback=lambda: events.append("rollback"),
+    )
+    assert (result.status, result.stored, result.skipped, result.fetched) == ("ok", 1, 1, 2)
+    assert events.count("rollback") == 1
+    assert events[events.index(("insert", "m1")) + 1] == "rollback"
+    assert events[events.index(("insert", "m2")) + 1] == "commit"
+    assert BounceNotice.objects.count() == 1
+
+
+def test_finished_at_is_when_the_scan_finished(pg):
+    scan.run_scan(
+        pg,
+        mailbox="arian_boundera",
+        trigger="schedule",
+        gmail=FakeGmail(messages=three_messages()),
+        now=T0,
+        commit=lambda: None,
+        rollback=lambda: None,
+        clock=lambda: T0 + timedelta(seconds=90),
+    )
+    row = BounceScan.objects.get()
+    assert row.finished_at - row.started_at == timedelta(seconds=90)
+
+
 ENV = {
     "GMAIL_READONLY_CLIENT_ID": "cid",
     "GMAIL_READONLY_CLIENT_SECRET": "cs",
