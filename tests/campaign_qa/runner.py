@@ -77,6 +77,8 @@ def main():
             'tests/test_catch_up_replies_command.py', 'tests/test_backfill_messages.py',
             'tests/tasks/test_follow_up_media.py', 'tests/tasks/test_drip_message_action.py',
         ])
+    if os.environ.get('CAMPAIGN_QA_SUITE') == 'dashboard':
+        return pytest.main(common + ['tests/email_bounces', 'tests/campaign_dashboard'])
     if os.environ.get('CAMPAIGN_QA_SUITE') == 'slack-drafts':
         return pytest.main(common + [
             'tests/test_slack_reply_drafts.py', 'tests/test_slack_enrich.py',

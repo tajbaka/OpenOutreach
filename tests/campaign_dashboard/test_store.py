@@ -1,0 +1,99 @@
+from datetime import date, datetime, timedelta, timezone
+
+from campaign_dashboard import store
+from campaign_dashboard.bounce_parser import ParsedBounce
+from email_bounces.models import BounceNotice, BounceScan
+from tests.campaign_dashboard import builders as b
+
+T0 = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
+
+
+def parsed(recipient="pat@example.com", msgid="", kind="hard"):
+    return ParsedBounce(recipient, kind, "5.1.1", "no_such_mailbox", "smtp; 550", msgid, "Subject")
+
+
+def test_scan_lock_cooldown_and_stale_recovery(pg):
+    first, why = store.begin_scan(pg, "arian_boundera", "button", T0)
+    assert first and why == ""
+    assert store.begin_scan(pg, "arian_boundera", "button", T0 + timedelta(seconds=5)) == (None, "running")
+    assert store.begin_scan(pg, "eddy_boundera", "button", T0)[0]  # other mailbox is independent
+    store.finish_scan(pg, first, now=T0 + timedelta(seconds=30), listed=3, fetched=3, stored=2, matched=1, skipped=1)
+    assert store.begin_scan(pg, "arian_boundera", "button", T0 + timedelta(seconds=100)) == (None, "cooldown")
+    assert store.begin_scan(pg, "arian_boundera", "schedule", T0 + timedelta(seconds=100))[0]  # schedule ignores cooldown
+    # an unfinished scan older than SCAN_STALE_SECONDS is closed as abandoned and no longer blocks
+    later = T0 + timedelta(seconds=100 + 601)
+    assert store.begin_scan(pg, "arian_boundera", "button", later)[0]
+    assert BounceScan.objects.filter(error="abandoned").count() == 1
+
+
+def test_window_starts_at_backfill_then_two_days_before_last_clean_scan(pg):
+    assert store.scan_window_start(pg, "arian_boundera") == date(2026, 9, 1)
+    sid, _ = store.begin_scan(pg, "arian_boundera", "schedule", T0)
+    store.finish_scan(pg, sid, now=T0, listed=0, fetched=0, stored=0, matched=0, skipped=0, error="capped")
+    assert store.scan_window_start(pg, "arian_boundera") == date(2026, 9, 1)  # a scan with an error does not move the window
+    sid, _ = store.begin_scan(pg, "arian_boundera", "schedule", T0 + timedelta(hours=1))
+    store.finish_scan(pg, sid, now=T0 + timedelta(hours=1), listed=0, fetched=0, stored=0, matched=0, skipped=0)
+    assert store.scan_window_start(pg, "arian_boundera") == date(2026, 11, 18)
+
+
+def test_insert_is_idempotent_and_ids_are_reported_as_known(pg):
+    assert store.insert_notice(pg, "arian_boundera", "g1", "t1", T0, parsed()) is True
+    assert store.insert_notice(pg, "arian_boundera", "g1", "t1", T0, parsed()) is False
+    assert store.known_message_ids(pg, "arian_boundera", ["g1", "g2"]) == {"g1"}
+    assert store.known_message_ids(pg, "eddy_boundera", ["g1"]) == set()
+
+
+def test_rule_1_original_message_id_gives_the_exact_delivery(pg):
+    c = b.campaign("C1")
+    d = b.person(c, email="pat@example.com")
+    b.gmail_send(d, step=0, sent_at=T0 - timedelta(days=9), rfc_id="<first@mail.gmail.com>")
+    second = b.gmail_send(d, step=1, sent_at=T0 - timedelta(days=5), rfc_id="<second@mail.gmail.com>", thread="t1")
+    b.gmail_send(d, step=2, sent_at=T0 - timedelta(days=1), rfc_id="<third@mail.gmail.com>", thread="t1")
+    store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed(msgid="second@mail.gmail.com"))
+    assert store.match_unmatched(pg, "arian_boundera") == 1
+    n = BounceNotice.objects.get()
+    assert (n.match_rule, n.delivery_id, n.campaign_id, n.lead_id) == ("message_id", second.id, c.id, d.lead_id)
+    assert n.message_id is not None
+
+
+def test_rule_2_thread_then_rule_3_recipient_use_latest_send_before_the_notice(pg):
+    c = b.campaign("C1")
+    d = b.person(c, email="Pat@Example.com")
+    early = b.gmail_send(d, step=0, sent_at=T0 - timedelta(days=3), thread="t7")
+    b.gmail_send(d, step=1, sent_at=T0 + timedelta(days=2), thread="t7")  # after the notice: never chosen
+    store.insert_notice(pg, "arian_boundera", "g1", "t7", T0, parsed())
+    store.insert_notice(pg, "arian_boundera", "g2", "unrelated", T0, parsed())
+    store.match_unmatched(pg, "arian_boundera")
+    by_id = {n.gmail_message_id: n for n in BounceNotice.objects.all()}
+    assert (by_id["g1"].match_rule, by_id["g1"].delivery_id) == ("thread", early.id)
+    assert (by_id["g2"].match_rule, by_id["g2"].delivery_id) == ("recipient", early.id)
+
+
+def test_sends_from_the_other_mailboxs_operators_are_not_matched(pg):
+    c = b.campaign("C-eddy", owner="chukyjack")
+    d = b.person(c, email="pat@example.com", operator="Chuka")
+    b.gmail_send(d, sent_at=T0 - timedelta(days=1), mailbox="eddy_boundera")
+    store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed())
+    store.match_unmatched(pg, "arian_boundera")
+    n = BounceNotice.objects.get()
+    assert (n.match_rule, n.delivery_id, n.campaign_id, n.lead_id) == ("lead_only", None, None, d.lead_id)
+
+
+def test_shared_address_links_latest_sender_or_nobody(pg):
+    c = b.campaign("C1")
+    d1 = b.person(c, email="shared@example.com")
+    d2 = b.person(c, email="shared@example.com")
+    store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed("shared@example.com"))
+    assert store.match_unmatched(pg, "arian_boundera") == 0
+    assert BounceNotice.objects.get().lead_id is None  # two Leads, no send: nobody
+    newest = b.gmail_send(d2, sent_at=T0 - timedelta(hours=2), thread="t2")
+    b.gmail_send(d1, sent_at=T0 - timedelta(days=4), thread="t3")
+    assert store.match_unmatched(pg, "arian_boundera") == 1  # unmatched rows are retried
+    assert BounceNotice.objects.get().delivery_id == newest.id
+
+
+def test_unknown_recipient_stays_stored_and_unlinked(pg):
+    store.insert_notice(pg, "arian_boundera", "g1", "tX", T0, parsed("stranger@example.com"))
+    assert store.match_unmatched(pg, "arian_boundera") == 0
+    n = BounceNotice.objects.get()
+    assert (n.lead_id, n.campaign_id, n.match_rule) == (None, None, "")

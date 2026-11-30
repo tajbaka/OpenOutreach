@@ -1,0 +1,135 @@
+"""Small ORM builders for dashboard tests. Addresses use example.com only."""
+
+import hashlib
+import itertools
+import json
+
+from crm.models import Deal, Lead, Message
+from email_bounces.models import BounceNotice
+from linkedin.enums import ProfileState
+from linkedin.models import (
+    Campaign,
+    CampaignMessageEnrollment,
+    MessageProgram,
+    MessageProgramVersion,
+    OutboundDelivery,
+)
+from tests.factories import UserFactory
+
+_counter = itertools.count(1)
+
+
+def _version(name):
+    program = MessageProgram.objects.create(key=f"prog-{name}", name=f"Program {name}")
+    payload = {"program_key": program.key, "program_name": program.name, "messages": []}
+    encoded = json.dumps(payload, sort_keys=True).encode()
+    return MessageProgramVersion.objects.create(
+        program=program,
+        version=1,
+        schema_version=1,
+        payload=payload,
+        content_hash=hashlib.sha256(encoded).hexdigest(),
+        published_by="reviewer@example.com",
+    )
+
+
+def campaign(name, *, owner="ariantajbakh", status="active", bound=True):
+    user = UserFactory(username=f"{owner}-{next(_counter)}")
+    return Campaign.objects.create(
+        name=name,
+        user=user,
+        status=status,
+        active_message_version=_version(name) if bound else None,
+    )
+
+
+def person(
+    campaign,
+    *,
+    email="",
+    providers_tried=(),
+    invited_at=None,
+    connected_at=None,
+    audience="aud-a",
+    operator="Arian",
+):
+    n = next(_counter)
+    lead = Lead.objects.create(
+        first_name="Pat",
+        last_name=f"Person{n}",
+        company_name="Example Co",
+        linkedin_url=f"https://www.linkedin.com/in/person-{n}/",
+        public_identifier=f"person-{n}",
+        email=email,
+        email_providers_tried=list(providers_tried),
+    )
+    deal = Deal.objects.create(
+        lead=lead,
+        campaign=campaign,
+        state=ProfileState.CONNECTED if connected_at else ProfileState.QUALIFIED,
+        connected_at=connected_at,
+        invitation_sent_at=invited_at,
+    )
+    if campaign.active_message_version_id:
+        CampaignMessageEnrollment.objects.create(
+            deal=deal,
+            message_version=campaign.active_message_version,
+            audience_key=audience,
+            operator=operator,
+        )
+    return deal
+
+
+def gmail_send(
+    deal,
+    *,
+    step=0,
+    variant="v1",
+    sent_at,
+    status="sent",
+    mailbox="arian_boundera",
+    thread="t1",
+    rfc_id="",
+):
+    enrollment = deal.message_enrollment
+    n = next(_counter)
+    delivery = OutboundDelivery.objects.create(
+        enrollment=enrollment,
+        channel=OutboundDelivery.Channel.GMAIL,
+        step_key=f"email-{step + 1}",
+        step_index=step,
+        variant_key=variant,
+        operator=enrollment.operator,
+        scheduled_at=sent_at,
+        frozen_subject="Subject",
+        frozen_body="Body",
+        render_hash=f"{n:064x}",
+        status=status,
+        sent_at=sent_at if status == "sent" else None,
+    )
+    if status == "sent":
+        Message.objects.create(
+            lead=deal.lead,
+            source=Message.Source.GMAIL,
+            external_id=f"{mailbox}:g{n}",
+            direction=Message.Direction.OUTBOUND,
+            sender=enrollment.operator,
+            body="Body",
+            sent_at=sent_at,
+            thread_external_id=f"{mailbox}:{thread}",
+            raw={"rfc_message_id": rfc_id, "delivery_id": delivery.id},
+        )
+    return delivery
+
+
+def bounce(mailbox="arian_boundera", **fields):
+    n = next(_counter)
+    values = dict(
+        gmail_message_id=f"bounce-{n}",
+        received_at="2026-11-20T15:00:00Z",
+        recipient="pat@example.com",
+        kind="hard",
+        reason="no_such_mailbox",
+    )
+    values.update(fields)
+    return BounceNotice.objects.create(mailbox=mailbox, **values)
