@@ -521,6 +521,30 @@ Reusable, provider-independent email attachments for version-bound campaign Gmai
 - **One-off emails** (`one_off.py`). `resolve_one_off_attachments`, `attach_to_message`, `recheck_one_off_attachments` (the same locked recheck, immediately before `drafts.send`) and `verify_gmail_attachments` (reads a draft or sent message with `format=raw` and requires exactly the approved filename/hash set) back the `skills/gmail-oauth` drafts workflow. They never send or create Tasks.
 - **Out of scope.** Legacy unbound sender-JSON Gmail, drip Gmail and LinkedIn have no file attachments. Tests: `tests/email_assets/`, `tests/gmail/test_attachment_delivery.py`, `tests/gmail/test_attachment_rollout_fixes.py` (all in the campaign QA suite).
 
+## Campaign dashboard
+
+Operating notes and rollout steps are in `docs/campaign-dashboard.md`.
+
+A password page at `/dashboard` and an hourly bounce scan, both Vercel Python functions, plus the Django app `email_bounces` that owns their two tables. `campaign_dashboard/` and `api/dashboard*.py` import neither Django nor any module that does; the only project import is `linkedin.operators`. The functions use raw `psycopg` with `DATABASE_URL`, like `api/slack_enrich.py`, and write only `email_bounces_bouncenotice` and `email_bounces_bouncescan`.
+
+| Path | Role |
+|---|---|
+| `email_bounces/` | Models and migration 0001 for `BounceNotice` and `BounceScan`, a read-only Admin view, and `manage.py dashboard_gmail_consent` |
+| `campaign_dashboard/config.py` | The two mailboxes (key, addresses, operators, token variable) and limits: backfill start 2026-09-01, rescan overlap 2 days, refresh cooldown 120 s, stale scan 600 s, 400 new messages per scan, 5-minute match tolerance |
+| `bounce_parser.py` | Raw notice bytes to a structured bounce (first failed recipient, kind hard or soft, reason, status code, original Message-ID); `None` for anything that is not a delivery report or is over 1,048,576 bytes |
+| `gmail_api.py` | Read-only Gmail REST client: token refresh, profile, message listing, raw fetch; `GmailAuthError` on a rejected token |
+| `store.py` | Raw SQL for scan records (single open scan per mailbox, cooldown, stale cleanup), notice inserts and matching |
+| `scan.py` | `run_scan` for one mailbox and `scan_all` for both. A database error rolls back and still closes the scan record; one mailbox failing does not stop the other |
+| `metrics.py` | Raw SQL for the campaign list and the campaign detail; every count is a number of Leads |
+| `auth.py`, `page.py`, `http.py` | Password and signed-cookie checks, the login and dashboard pages, and the request router `respond` / `respond_cron` independent of the HTTP server |
+| `api/dashboard.py`, `api/dashboard_cron.py` | Thin Vercel adapters; `vercel.json` rewrites `/dashboard` to the first and schedules the second |
+
+Routes: the page, `login` (POST), `refresh` (POST with header `X-Dashboard: 1`), `view=data` and `view=campaign&id=N`. All but login need a valid signed cookie. The cron route needs `Authorization: Bearer $CRON_SECRET`. Refresh and the cron route answer `{"setup": false}` while the two tables do not exist.
+
+**Matching order** for a stored notice with no link yet: (1) the bounced email's RFC Message-ID equals a stored outbound Gmail `crm.Message` for the mailbox; the notice is tied to a delivery and campaign only when that message proves it (Gmail channel, same enrollment, same Lead), otherwise it links the person and message with no campaign; (2) the same Gmail thread plus a Lead with the bounced address, linked to that Lead's latest sent Gmail delivery before the notice; (3) any Lead with the bounced address and a sent Gmail delivery from the mailbox's operators before the notice, the latest one winning; (4) exactly one Lead with the address and no delivery, linked with no campaign. A row with no campaign is never counted in a campaign.
+
+Gmail access is read-only (`gmail.readonly`, `GET` only, plus the token `POST`). The refresh tokens (`GMAIL_READONLY_REFRESH_TOKEN_ARIAN_BOUNDERA`, `GMAIL_READONLY_REFRESH_TOKEN_EDDY_BOUNDERA`) and the separate OAuth client live only in Vercel, never in the sender token files. Logs and error fields carry counts and exception class names only. Tests: `tests/email_bounces/`, `tests/campaign_dashboard/`, and the PostgreSQL suite `scripts/qa_campaigns.py --suite dashboard`.
+
 ## Standalone Invitation Withdrawal
 
 `manage.py withdraw_invitations --account primary|backfill [--since YYYY-MM-DD] --before YYYY-MM-DD [--limit N] [--apply]` is intentionally outside the Task queue and daemon. `--since` is an optional inclusive midnight boundary and `--before` is an exclusive boundary in `ACTIVE_TIMEZONE`; omitting `--limit` attempts every visible LinkedIn Sent Invitation in the approximate date window, while providing it caps confirmed withdrawals, not CRM candidates processed. Default no-apply mode remains a DB-only attribution report: it prints the account/operator, evidence counts, exclusions, selected date range, CRM scan pool, and withdrawal target. Apply mode is LinkedIn-date driven and is not limited to that CRM pool, so a zero-candidate CRM pre-plan does not skip the authenticated live scan; at normal verbosity it omits the full CRM candidate row dump so long live runs stay observable, while `-v 2` restores the debug list. `--apply` acquires a same-sender PostgreSQL advisory lock on a dedicated connection, rejects a fresh `DaemonHeartbeat` or persistent Chromium `Singleton*` marker, then opens `StandaloneLinkedInSession` and verifies Voyager's self-profile resolves to the requested operator.
