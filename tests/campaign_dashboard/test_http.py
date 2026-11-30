@@ -325,6 +325,28 @@ def test_page_copy():
         assert not re.search(r"https?://", document)
 
 
+def test_page_uses_plain_language_labels():
+    for text in (
+        "No such mailbox",
+        "Blocked by the recipient's server",
+        "Mail loop at the recipient's server",
+        "Mailbox full",
+        "Server unreachable",
+        "Other",
+        "Bounced",
+        "Delayed",
+        "exact email",
+        "same thread",
+        "matched by address only",
+        "LinkedIn invite",
+        "LinkedIn follow-up",
+        "Arian's mailbox",
+        "Eddy's mailbox",
+        "Could not load this section. Open it again to retry.",
+    ):
+        assert text in page.APP_HTML
+
+
 def test_page_never_builds_markup_from_data():
     for document in (page.APP_HTML, page.LOGIN_HTML):
         for banned in ("innerHTML", "insertAdjacentHTML", "document.write", "eval"):

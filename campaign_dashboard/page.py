@@ -92,6 +92,23 @@ APP_HTML = (
     return s;
   }
   function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  var REASONS = {
+    no_such_mailbox: "No such mailbox", policy_block: "Blocked by the recipient's server",
+    mail_loop: "Mail loop at the recipient's server", mailbox_full: "Mailbox full",
+    unreachable: "Server unreachable", other: "Other"
+  };
+  var KINDS = { hard: "Bounced", soft: "Delayed" };
+  var MATCHES = { message_id: "exact email", thread: "same thread", recipient: "matched by address only" };
+  var CHANNELS = { gmail: "Email", linkedin_connect: "LinkedIn invite", linkedin_followup: "LinkedIn follow-up" };
+  var MAILBOXES = { arian_boundera: "Arian's mailbox", eddy_boundera: "Eddy's mailbox" };
+  function label(map, value) {
+    return Object.prototype.hasOwnProperty.call(map, value) ? map[value] : value;
+  }
+  function reasonText(r) {
+    var base = r.reason ? label(REASONS, r.reason) : "";
+    if (r.status_code) { return base ? base + " (" + r.status_code + ")" : String(r.status_code); }
+    return base;
+  }
   function dash(value) { return value === undefined || value === null ? "\\u2013" : value; }
 
   function getJson(query) {
@@ -123,7 +140,7 @@ APP_HTML = (
         cache = getJson("view=campaign&id=" + encodeURIComponent(c.id)).then(function (res) {
           if (res.status !== 200) { cache = null; }
           return res;
-        });
+        }).catch(function (err) { cache = null; throw err; });
       }
       return cache;
     }
@@ -139,6 +156,9 @@ APP_HTML = (
           clear(box);
           if (res.status !== 200) { box.textContent = "Could not load this campaign."; loaded = false; return; }
           build(box, res.body);
+        }).catch(function () {
+          loaded = false;
+          box.textContent = "Could not load this section. Open it again to retry.";
         });
       });
       return d;
@@ -152,21 +172,21 @@ APP_HTML = (
       section("By step", function (box, d) {
         if (!d.by_step.length) { return empty(box); }
         box.appendChild(table(["Channel", "Step", "Sent", "Failed", "Unclear", "Hard bounced"],
-          d.by_step.map(function (r) { return [r.channel, r.step + 1, r.sent, r.failed, r.unclear, dash(r.hard_bounced)]; })));
+          d.by_step.map(function (r) { return [label(CHANNELS, r.channel), r.step + 1, r.sent, r.failed, r.unclear, dash(r.hard_bounced)]; })));
       }),
       section("By copy variant", function (box, d) {
         if (!d.by_variant.length) { return empty(box); }
         box.appendChild(table(["Channel", "Step", "Variant", "Sent", "Accepted", "Hard bounced"],
-          d.by_variant.map(function (r) { return [r.channel, r.step + 1, r.variant, r.sent, dash(r.accepted), dash(r.hard_bounced)]; })));
+          d.by_variant.map(function (r) { return [label(CHANNELS, r.channel), r.step + 1, r.variant, r.sent, dash(r.accepted), dash(r.hard_bounced)]; })));
       }),
-      section("Bounced addresses", function (box, d) {
+      section(c.email.tracked ? "Bounced addresses (" + ((c.email.hard_bounced || 0) + (c.email.delayed || 0)) + ")" : "Bounced addresses", function (box, d) {
         if (!d.bounced.length) { return empty(box); }
         box.appendChild(table(["Address", "Name", "Company", "Kind", "Reason", "Step", "Received", "Match", "Sent after", "Next queued"],
           d.bounced.map(function (r) {
-            return [r.recipient, r.name, r.company, r.kind, r.reason || r.status_code || "",
+            return [r.recipient, r.name, r.company, label(KINDS, r.kind), reasonText(r),
               r.step === null || r.step === undefined ? "\\u2013" : r.step + 1,
               String(r.received_at).slice(0, 10),
-              r.matched_by === "recipient" ? "matched by address only" : (r.matched_by || ""),
+              r.matched_by ? label(MATCHES, r.matched_by) : "",
               r.emails_after_bounce, r.later_step_queued ? "yes" : "no"];
           })));
       })
@@ -227,7 +247,7 @@ APP_HTML = (
     var keys = Object.keys(data.mailboxes).sort();
     keys.forEach(function (key) {
       var s = data.mailboxes[key];
-      var text = key + ": Last refreshed " + when(s.finished_at || s.started_at);
+      var text = label(MAILBOXES, key) + ": Last refreshed " + when(s.finished_at || s.started_at);
       if (s.error) { text += " (last scan failed: " + s.error + ")"; }
       scans.appendChild(el("div", text));
     });
@@ -249,11 +269,14 @@ APP_HTML = (
         return;
       }
       render(res.body);
+    }).catch(function () {
+      clear($("message"));
+      $("message").appendChild(el("div", "The dashboard could not load its data. Try again in a minute.", "notice err"));
     });
   }
 
   function describe(r) {
-    var name = r.mailbox + ": ";
+    var name = label(MAILBOXES, r.mailbox) + ": ";
     if (r.status === "ok") { return name + (r.stored ? r.stored + " new bounce notices stored" : "already up to date"); }
     if (r.status === "capped") { return name + r.stored + " stored; more will follow on the next refresh"; }
     if (r.status === "running") { return name + "a scan is already running"; }
