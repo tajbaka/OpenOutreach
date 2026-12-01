@@ -296,6 +296,7 @@ do not invent an agreement, assume a meeting happened, or confuse
 requests in quoted email history with a new request. Preserve operator Notes and
 honor explicit instructions there, including handled/completed/deferred items;
 record them in the private receipt before removing a row so it does not reappear.
+The `My status` column below is the structured way to give the same instruction.
 
 ## One row per verified company
 
@@ -374,6 +375,59 @@ company has one row, each person without a verified company has one row, all
 timings and operator data survive, and unrelated tabs are unchanged. Rerun the
 duplicate check after applying; a second consolidation pass should propose no
 changes. Report unresolved identity or company collisions separately.
+
+## Operator status column
+
+The user added a visible `My status` column on 2026-12-01 so a row can be
+marked by hand and the next run acts on it. It is the last column of the tab,
+after the hidden block, with a dropdown of `Done`, `In progress` and
+`Not relevant` that also accepts typed text. Resolve it by its exact header,
+never by letter or position. The column is operator-owned: read it for every
+row at the start of the review and again in the final preflight under the
+lock, and write it only to clear a mark this run has fully processed.
+
+A mark is the operator's decision about the items displayed in that row when
+the run reads it. It is not evidence that a message was sent or of what was
+said, so never record a marked item as fulfilled by a source, use it to
+resolve another row, or change Active Accounts, CRM records or stages from it.
+Closed-account exclusion and item eligibility are still decided from evidence.
+
+- **`Done`:** every open item displayed in the row is handled. Archive each
+  item privately with decision `operator marked done`, the Toronto date the
+  mark was read, its UUID/request key, before-values, Notes and the mark, then
+  remove the row. Do not recreate those items from the same evidence on later
+  runs; check item UUIDs, request keys and aliases in prior receipts first.
+- **`Done 2` or `Done 1, 3`:** only those numbered items, by the numbering
+  displayed when the mark was read. Archive them the same way, keep the other
+  items, renumber, and clear the cell because the numbers have changed. Record
+  the original numbers with their item UUIDs. If a number matches no displayed
+  item, change nothing in that row, leave the mark and report a hold.
+- **`In progress`:** keep the row, its items, dates and rank. Do not add a
+  duplicate reminder or escalate the item because time passed. Leave the mark
+  in place. If the sources now show an item complete, resolve it normally; when
+  that empties the row, remove the row with its mark archived.
+- **`Not relevant`** (or `Not relevant 2`): archive the items with decision
+  `operator dismissed`, not fulfilled, and remove them. Do not recreate them
+  from the same evidence. This is not a Closed Lost decision for the account.
+- **Blank:** no instruction.
+- **Any other text:** preserve it, treat it as a note, report it as a hold and
+  never guess its meaning.
+
+A mark covers only what was displayed. An item this run first discovers, such
+as a new request the contact sent after the previous review, is not covered:
+keep it as a new item for that company even when the row was marked `Done`,
+and clear the processed mark so it does not apply to the new item.
+
+Apply each row's mark to that row's own items before any company
+consolidation, so a mark never spreads to items absorbed from another row.
+Sorting, consolidation and removal move or delete complete native rows, so a
+mark always travels with its row; never rewrite the visible columns in a new
+order beneath a stationary `My status` cell. A mark does not change rank.
+
+If a cell differs between the first read and the final preflight, leave that
+row unchanged in this run and process the newer value on the next one. In
+preview mode, list each mark and its proposed effect without clearing it.
+Record every processed mark, its row ID and affected item IDs in the receipt.
 
 ## Rank buyers first, then by stage
 
@@ -493,7 +547,9 @@ import its mechanical reminders as obligations without source review.
 The visible columns are: Action type, Person, Company, Relevant ICP,
 Next action, Status, Next review (Toronto), Last touch (Toronto), Context, LinkedIn,
 Email / meeting, Notes. Hidden columns are: Reviewed (Toronto), Followup ID,
-Contact identity, Evidence. The historical hidden header `Followup ID` remains unchanged for identity
+Contact identity, Evidence. One more visible, operator-owned column, `My status`,
+follows the hidden block; it was appended on 2026-12-01 so that no existing
+column moved. Resolve every column by its exact header. The historical hidden header `Followup ID` remains unchanged for identity
 continuity. These are sheet-specific stable UUIDs, not CRM
 Action IDs. Evidence holds source channel/mailbox, exact message/thread IDs,
 known addresses, original request/opened date, completion evidence, last meaningful

@@ -96,6 +96,15 @@ If a required file is missing, safely update the checkout before recreating it.
 > row IDs as merged into the company row, not completed; never recreate them.
 > Rank the grouped row by its leading eligible item without accelerating future
 > items. Verify all original items survive once and rerun the duplicate check.
+> Read the operator-owned `My status` column (resolved by header) for every row
+> and follow the runbook: `Done` archives the row's displayed open items as
+> operator marked done and removes the row, `Done 2` closes only that numbered
+> item, `In progress` keeps the row without extra reminders, and `Not relevant`
+> archives as operator dismissed. Never recreate those items from the same
+> evidence, and never treat a mark as evidence of a sent message. Items first
+> discovered in this run are not covered by an older mark. Clear only a mark
+> this run fully processed, hold unrecognized text, and skip a row whose mark
+> changed during the run. Move complete native rows so marks stay with them.
 > Save exact completion evidence before removing resolved rows. Recheck live rows/sources,
 > take the publisher lock for final writes, and verify by API readback. Report
 > meaningful changes, newly actionable follow-ups and incomplete coverage. No sends, drafts, CRM mutations,
