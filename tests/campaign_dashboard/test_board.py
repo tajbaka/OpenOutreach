@@ -370,6 +370,41 @@ def test_campaign_rows_carry_when_outreach_started_and_last_went_out(pg):
     assert (rows["older"]["started_on"], rows["older"]["last_sent_on"]) == (day(NOW - 60 * DAY), day(NOW - 2 * DAY))
 
 
+def test_campaign_rows_carry_created_updated_and_people_left_to_contact(pg):
+    camp = b.campaign("camp")
+    b.dated(b.person(camp, invited_at=R), created=NOW - 20 * DAY, updated=NOW - 10 * DAY)
+    b.dated(b.person(camp), created=NOW - 15 * DAY, updated=NOW - 15 * DAY)  # never contacted: left
+    mailed = b.dated(email_person(camp, email="m@example.com"), created=NOW - 15 * DAY, updated=NOW - 15 * DAY)
+    b.touched(emailed(mailed), NOW - 2 * DAY)  # emailed only, and its email is the latest change
+    failed = b.dated(b.person(camp), created=NOW - 15 * DAY, updated=NOW - 15 * DAY)
+    b.touched(b.gmail_send(failed, sent_at=NOW - 5 * DAY, status="failed"), NOW - 5 * DAY)  # may retry: left
+    b.disqualified(b.dated(b.person(camp), created=NOW - 15 * DAY, updated=NOW - 15 * DAY))  # never to be contacted
+
+    row = board(pg)["campaigns"][0]
+
+    assert (row["people"], row["left_to_contact"]) == (5, 2)
+    assert (row["created_on"], row["updated_on"]) == (day(NOW - 20 * DAY), day(NOW - 2 * DAY))
+
+
+def test_the_people_left_filter_lists_every_matching_campaign(pg):
+    started = b.campaign("started")
+    b.person(started, invited_at=R)
+    waiting = b.campaign("waiting", status="disabled")  # nothing in the range: listed only by the filter
+    b.person(waiting)
+    b.person(waiting, invited_at=NOW - 200 * DAY)
+    b.campaign("empty")  # nobody to contact, and nobody contacted either
+
+    def names(data):
+        return {r["name"] for r in data["campaigns"]}, {o["name"] for o in data["filters"]["campaign_options"]}
+
+    assert names(board(pg))[0] == {"started"}
+    yes = board(pg, left="yes")
+    assert names(yes) == ({"waiting"}, {"waiting"})
+    assert (yes["campaigns"][0]["invited"], yes["campaigns"][0]["left_to_contact"]) == (0, 1)
+    assert yes["filters"]["left"] == "yes"
+    assert names(board(pg, left="no")) == ({"started"}, {"started"})
+
+
 # --- filters ---------------------------------------------------------------------
 
 
@@ -643,6 +678,7 @@ def test_filters_have_defaults():
         {"date_range": "14d"},
         {"sender": "Bob"},
         {"status": "paused"},
+        {"left": "maybe"},
         {"campaign": 0},
         {"campaign": 10**9},
         {"icp": ""},
@@ -667,10 +703,12 @@ def test_audience_keys_are_accepted(key):
 
 def test_filters_from_a_query_string():
     f = BoardFilters.from_query(
-        {"range": ["7d"], "sender": ["Eddy"], "status": ["active"], "campaign": ["50"], "icp": ["aud-a"]}
+        {"range": ["7d"], "sender": ["Eddy"], "status": ["active"], "campaign": ["50"], "icp": ["aud-a"], "left": ["yes"]}
     )
-    assert f == BoardFilters(date_range="7d", sender="Eddy", status="active", campaign=50, icp="aud-a")
-    assert BoardFilters.from_query({"range": [""], "campaign": [""], "icp": [""]}) == BoardFilters()
-    for bad in ({"campaign": ["abc"]}, {"campaign": ["١٢"]}, {"campaign": ["1234567890"]}, {"range": ["x"]}):
+    assert f == BoardFilters(date_range="7d", sender="Eddy", status="active", campaign=50, icp="aud-a", left="yes")
+    assert BoardFilters.from_query({"range": [""], "campaign": [""], "icp": [""], "left": [""]}) == BoardFilters()
+    for bad in (
+        {"campaign": ["abc"]}, {"campaign": ["١٢"]}, {"campaign": ["1234567890"]}, {"range": ["x"]}, {"left": ["x"]}
+    ):
         with pytest.raises(ValueError):
             BoardFilters.from_query(bad)

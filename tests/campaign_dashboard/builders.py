@@ -144,6 +144,23 @@ def created(obj, when):
     return obj
 
 
+def dated(deal, *, created, updated):
+    """Backdate a deal's creation and last change (update_date is auto_now on save)."""
+    Deal.objects.filter(pk=deal.pk).update(creation_date=created, update_date=updated)
+    return deal
+
+
+def touched(delivery, when):
+    """Backdate a delivery's last change (updated_at is auto_now on save)."""
+    OutboundDelivery.objects.filter(pk=delivery.pk).update(updated_at=when)
+    return delivery
+
+
+def disqualified(deal):
+    Lead.objects.filter(pk=deal.lead_id).update(disqualified=True)
+    return deal
+
+
 def action_log(campaign, action_type, *, at):
     """A LinkedIn action the daemon logged for this campaign (older campaigns have no deliveries)."""
     profile, _ = LinkedInProfile.objects.get_or_create(

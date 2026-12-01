@@ -7,7 +7,8 @@
   var RANGES = ["7d", "30d", "90d", "month", "all"];
   var SENDERS = ["all", "Arian", "Eddy", "Athena", "Leili"];
   var STATUSES = ["all", "active", "disabled", "finished"];
-  var DEFAULTS = { range: "30d", sender: "all", campaign: "", status: "all", icp: "" };
+  var LEFT = ["all", "yes", "no"];
+  var DEFAULTS = { range: "30d", sender: "all", campaign: "", status: "all", left: "all", icp: "" };
   var STATUS_WORDS = { active: "Active", disabled: "Disabled", finished: "Finished" };
   var REASONS = {
     no_such_mailbox: "No such mailbox", policy_block: "Blocked by the recipient's server",
@@ -98,6 +99,7 @@
     if (RANGES.indexOf(f.range) < 0) { f.range = DEFAULTS.range; }
     if (SENDERS.indexOf(f.sender) < 0) { f.sender = DEFAULTS.sender; }
     if (STATUSES.indexOf(f.status) < 0) { f.status = DEFAULTS.status; }
+    if (LEFT.indexOf(f.left) < 0) { f.left = DEFAULTS.left; }
     if (!/^[0-9]{1,9}$/.test(f.campaign)) { f.campaign = ""; }
     if (f.icp && !ICP_KEY.test(f.icp)) { f.icp = ""; }
     return f;
@@ -122,6 +124,7 @@
     $("f-range").value = state.filters.range;
     $("f-sender").value = state.filters.sender;
     $("f-status").value = state.filters.status;
+    $("f-left").value = state.filters.left;
     selectIfListed($("f-campaign"), state.filters.campaign);
     selectIfListed($("f-icp"), state.filters.icp);
   }
@@ -727,8 +730,11 @@
     { key: "name", label: "Campaign", type: "text" },
     { key: "sender", label: "Sender", type: "text" },
     { key: "status", label: "Status", type: "text" },
+    { key: "created_on", label: "Created", type: "date" },
+    { key: "updated_on", label: "Updated", type: "date" },
     { key: "started_on", label: "Started", type: "date" },
     { key: "last_sent_on", label: "Last send", type: "date" },
+    { key: "left_to_contact", label: "Left to contact", type: "count" },
     { key: "invited", label: "Invited", type: "count" },
     { key: "accepted_pct", label: "Acceptance", type: "rate" },
     { key: "linkedin_replied_pct", label: "LinkedIn reply", type: "rate" },
@@ -741,8 +747,12 @@
   // also pick any column in either direction
   var SORTS = [
     ["last_sent_on", -1, "Most recent send"],
+    ["updated_on", -1, "Recently updated"],
+    ["created_on", -1, "Newest created"],
+    ["created_on", 1, "Oldest created"],
     ["started_on", -1, "Newest started"],
     ["started_on", 1, "Oldest started"],
+    ["left_to_contact", -1, "Most left to contact"],
     ["sender", 1, "Sender"],
     ["name", 1, "Campaign name"],
     ["status", 1, "Status"],
@@ -803,7 +813,10 @@
     var card = cards.campaigns;
     syncSortPicker();
     setCard(card, function (v) {
-      if (!data.campaigns.length) { v.appendChild(empty("No campaign has people in this period.")); return; }
+      if (!data.campaigns.length) {
+        v.appendChild(empty(state.filters.left === "all" ? "No campaign has people in this period." : "No campaign matches these filters."));
+        return;
+      }
       var wrap = el("div", null, "table-wrap"), t = el("table", null, "data"), thead = el("thead"), head = el("tr"), body = el("tbody");
       COLUMNS.forEach(function (col) {
         var th = el("th", null, col.type === "text" ? null : "num");
@@ -832,8 +845,13 @@
         tr.appendChild(nameCell);
         tr.appendChild(el("td", c.sender));
         tr.appendChild(el("td", label(STATUS_WORDS, c.status)));
+        tr.appendChild(dateCell(c.created_on));
+        tr.appendChild(dateCell(c.updated_on));
         tr.appendChild(dateCell(c.started_on));
         tr.appendChild(dateCell(c.last_sent_on));
+        var leftCell = el("td", whole.format(c.left_to_contact), "num");
+        leftCell.title = whole.format(c.left_to_contact) + " of " + plural(c.people, "person", "people") + " not contacted yet";
+        tr.appendChild(leftCell);
         tr.appendChild(el("td", whole.format(c.invited), "num"));
         tr.appendChild(rateCell(c.accepted_pct, false));
         tr.appendChild(rateCell(c.linkedin_replied_pct, false));
@@ -906,7 +924,7 @@
       ["email", "Email funnel", "People who reached the email stage in this period, followed to a reply."],
       ["outreach", "Outreach over time", ""],
       ["responses", "Responses over time", ""],
-      ["campaigns", "Campaigns compared", "One row per campaign with people in this period. Started and Last send are its first and latest outreach, all time. Click a campaign to filter the board to it.", { wide: true, toggle: false }],
+      ["campaigns", "Campaigns compared", "One row per campaign with people in this period (with People left to contact set, every matching campaign). Created is when its first person was added, Updated its latest change, Started and Last send its first and latest outreach, and Left to contact the people never contacted yet; these are all time. Click a campaign to filter the board to it.", { wide: true, toggle: false }],
       ["breakdown", "Breakdown", "Rates by group, highest first; n is the number of people behind each rate."],
       ["reasons", "Bounce reasons", "Hard-bounced people by the reason the receiving server gave."],
       ["bounced", "Bounced addresses", "One row per bounced person, newest first, up to 200.", { wide: true, toggle: false }]
@@ -1064,7 +1082,7 @@
       .then(function () { button.disabled = false; });
   });
 
-  [["f-range", "range"], ["f-sender", "sender"], ["f-campaign", "campaign"], ["f-status", "status"], ["f-icp", "icp"]].forEach(function (pair) {
+  [["f-range", "range"], ["f-sender", "sender"], ["f-campaign", "campaign"], ["f-status", "status"], ["f-left", "left"], ["f-icp", "icp"]].forEach(function (pair) {
     $(pair[0]).addEventListener("change", function (e) { setFilter(pair[1], e.target.value); });
   });
   window.addEventListener("hashchange", function () { state.filters = readHash(); syncControls(); load(); });

@@ -33,6 +33,8 @@ TIMEZONE = ZoneInfo(TIMEZONE_NAME)
 RANGES = ("7d", "30d", "90d", "month", "all")
 SENDERS = ("all", "Arian", "Eddy", "Athena", "Leili")
 STATUSES = ("all", "active", "disabled", "finished")
+# campaigns with people never contacted yet ("yes"), or none left ("no")
+LEFT_FILTERS = ("all", "yes", "no")
 BOUNCED_LIMIT = 200
 QUERY_COUNT = 7
 ICP_OPTION_LIMIT = 30
@@ -64,6 +66,7 @@ class BoardFilters:
     status: str = "all"
     campaign: int | None = None
     icp: str | None = None
+    left: str = "all"
 
     def __post_init__(self):
         if self.date_range not in RANGES:
@@ -72,6 +75,8 @@ class BoardFilters:
             raise ValueError("unknown sender")
         if self.status not in STATUSES:
             raise ValueError("unknown status")
+        if self.left not in LEFT_FILTERS:
+            raise ValueError("unknown people-left filter")
         if self.campaign is not None and (
             type(self.campaign) is not int or not 1 <= self.campaign <= _MAX_CAMPAIGN_ID
         ):
@@ -97,6 +102,7 @@ class BoardFilters:
             status=first("status") or "all",
             campaign=campaign,
             icp=first("icp") or None,
+            left=first("left") or "all",
         )
 
 
@@ -160,23 +166,46 @@ def _window(date_range: str, now: datetime) -> tuple[datetime | None, datetime |
 
 # Each campaign's first and last outreach, all time: invitations, sent messages, and the
 # daemon's connect/follow-up log (the only record older campaigns have of follow-ups).
+# A campaign row has no timestamps of its own, so "created" is when its first person was
+# added and "updated" the latest change to any of its people or their messages.
+# "Left to contact" counts people still waiting for a first touch: not yet invited (state
+# Qualified or Ready to Connect, no invitation), not disqualified, and no message of theirs
+# sent or possibly sent. A failed message does not count as contact; it may be retried.
 _CAMPAIGNS_SQL = f"""
     SELECT c.id, c.name, c.status, u.username,
            (c.active_message_version_id IS NOT NULL OR EXISTS (
                SELECT 1 FROM {_ENROLL} e JOIN {_DEAL} d ON d.id = e.deal_id
                 WHERE d.campaign_id = c.id)) AS bound,
            LEAST(i.first_at, s.first_at, a.first_at) AS started_at,
-           GREATEST(i.last_at, s.last_at, a.last_at) AS last_sent_at
+           GREATEST(i.last_at, s.last_at, a.last_at) AS last_sent_at,
+           p.created_at,
+           GREATEST(p.updated_at, s.touched_at) AS updated_at,
+           coalesce(p.people, 0) AS people,
+           coalesce(p.left_to_contact, 0) AS left_to_contact
       FROM linkedin_campaign c
       LEFT JOIN auth_user u ON u.id = c.user_id
       LEFT JOIN (SELECT campaign_id, min(invitation_sent_at) AS first_at, max(invitation_sent_at) AS last_at
                    FROM {_DEAL} WHERE invitation_sent_at IS NOT NULL GROUP BY 1) i ON i.campaign_id = c.id
-      LEFT JOIN (SELECT d.campaign_id, min(o.sent_at) AS first_at, max(o.sent_at) AS last_at
+      LEFT JOIN (SELECT d.campaign_id,
+                        min(o.sent_at) FILTER (WHERE o.status = 'sent' AND o.sent_at IS NOT NULL) AS first_at,
+                        max(o.sent_at) FILTER (WHERE o.status = 'sent' AND o.sent_at IS NOT NULL) AS last_at,
+                        max(o.updated_at) AS touched_at
                    FROM {_DELIVERY} o
                    JOIN {_ENROLL} e ON e.id = o.enrollment_id
                    JOIN {_DEAL} d ON d.id = e.deal_id
-                  WHERE o.status = 'sent' AND o.sent_at IS NOT NULL
                   GROUP BY 1) s ON s.campaign_id = c.id
+      LEFT JOIN (SELECT d.campaign_id, count(*) AS people,
+                        count(*) FILTER (WHERE d.state IN ('Qualified', 'Ready to Connect')
+                                           AND d.invitation_sent_at IS NULL
+                                           AND NOT l.disqualified
+                                           AND x.deal_id IS NULL) AS left_to_contact,
+                        min(d.creation_date) AS created_at, max(d.update_date) AS updated_at
+                   FROM {_DEAL} d
+                   JOIN crm_lead l ON l.id = d.lead_id
+                   LEFT JOIN (SELECT DISTINCT e.deal_id
+                                FROM {_DELIVERY} o JOIN {_ENROLL} e ON e.id = o.enrollment_id
+                               WHERE o.status IN ('sent', 'sending', 'unclear')) x ON x.deal_id = d.id
+                  GROUP BY 1) p ON p.campaign_id = c.id
       LEFT JOIN (SELECT campaign_id, min(created_at) AS first_at, max(created_at) AS last_at
                    FROM linkedin_actionlog WHERE action_type IN ('connect', 'follow_up')
                   GROUP BY 1) a ON a.campaign_id = c.id
@@ -405,6 +434,15 @@ def _active(c: Counter) -> bool:
     return bool(c["invited"] or c["reached"])
 
 
+def _left_matches(campaign: dict, left: str) -> bool:
+    """The people-left filter; "no" means everyone was contacted, so it needs people."""
+    if left == "yes":
+        return campaign["left_to_contact"] > 0
+    if left == "no":
+        return campaign["people"] > 0 and campaign["left_to_contact"] == 0
+    return True
+
+
 def _rates(c: Counter) -> dict:
     """The one place a cohort's rates are computed; KPIs, campaign rows and breakdowns read it."""
     return {metric: _stat(c[part], c[whole]) for metric, (part, whole) in RATES.items()}
@@ -446,6 +484,10 @@ def _campaign_row(campaign: dict, c: Counter) -> dict:
         "status": campaign["status"],
         "started_on": _day_or_none(campaign["started_at"]),
         "last_sent_on": _day_or_none(campaign["last_sent_at"]),
+        "created_on": _day_or_none(campaign["created_at"]),
+        "updated_on": _day_or_none(campaign["updated_at"]),
+        "people": campaign["people"],
+        "left_to_contact": campaign["left_to_contact"],
         "version_bound": bound,
         "invited": c["invited"],
         "accepted": c["accepted"],
@@ -509,7 +551,11 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
     campaigns = _rows(conn, _CAMPAIGNS_SQL, {"status": filters.status})
     for row in campaigns:
         row["sender"] = _sender_label(row["username"])
-    options = [row for row in campaigns if filters.sender == "all" or row["sender"] == filters.sender]
+    options = [
+        row
+        for row in campaigns
+        if (filters.sender == "all" or row["sender"] == filters.sender) and _left_matches(row, filters.left)
+    ]
     chosen = [row for row in options if filters.campaign is None or row["id"] == filters.campaign]
     by_id = {row["id"]: row for row in chosen}
     ids = list(by_id)
@@ -537,11 +583,13 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
         per_icp[r["icp"]].append(r)
         per_sender[by_id[r["campaign_id"]]["sender"]].append(r)
 
+    # With the people-left filter on, every matching campaign is listed, even one with
+    # nothing in the range (a campaign not started yet is exactly what that filter finds).
     campaign_rows = []
-    for cid, rows in per_campaign.items():
-        c = _cohort(rows, start, None)
-        if _active(c):
-            campaign_rows.append(_campaign_row(by_id[cid], c))
+    for cid, row in by_id.items():
+        c = _cohort(per_campaign.get(cid, []), start, None)
+        if _active(c) or filters.left != "all":
+            campaign_rows.append(_campaign_row(row, c))
     excluded_unbound = sum(1 for row in campaign_rows if not row["version_bound"])
     campaign_rows.sort(key=lambda row: (row["last_sent_on"] or "", row["id"]), reverse=True)
 
@@ -618,6 +666,7 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
             "status": filters.status,
             "campaign": filters.campaign,
             "icp": filters.icp,
+            "left": filters.left,
             "start": _iso(start),
             "previous_start": _iso(previous_start),
             "end": now.isoformat(),
