@@ -122,6 +122,32 @@ def test_the_previous_cohort_is_observed_only_until_the_range_starts(pg):
     assert (current["invites"], current["acceptance_rate"]) == (1, 100.0)
 
 
+def test_old_deals_with_activity_inside_the_range_still_count_as_events(pg):
+    long_ago = NOW - 200 * DAY  # long before the previous period of "Last 30 days"
+    c = b.campaign("long-ago")
+    replier = b.person(c, invited_at=long_ago, connected_at=long_ago + DAY)
+    b.inbound_linkedin(replier, sent_at=R)
+    late_email = b.person(c, email="late-first@example.com")
+    b.created(b.enrich_email_task(late_email, scheduled_at=long_ago), long_ago)
+    emailed(late_email, at=R)
+    bouncer = email_person(c, at=long_ago, email="late-bounce@example.com")
+    delivery = emailed(bouncer, at=long_ago + HOUR)
+    b.bounce(lead=bouncer.lead, campaign=c, delivery=delivery, kind="hard", received_at=R)
+    email_replier = email_person(c, at=long_ago, email="late-reply@example.com")
+    emailed(email_replier, at=long_ago + HOUR)
+    b.inbound_gmail(email_replier, sent_at=R)
+    b.person(c, invited_at=long_ago)  # nothing since: not needed by any card
+
+    data = board(pg)
+
+    assert by_bucket(data, "linkedin_replies")[day(R)] == 1
+    assert by_bucket(data, "people_emailed")[day(R)] == 1
+    assert by_bucket(data, "emails_sent")[day(R)] == 1
+    assert by_bucket(data, "hard_bounces")[day(R)] == 1
+    assert by_bucket(data, "email_replies")[day(R)] == 1
+    assert data["funnels"]["linkedin"]["invited"] == 0 and data["funnels"]["email"]["reached"] == 0
+
+
 def test_daily_buckets_follow_toronto_days(pg):
     c = b.campaign("tz")
     b.person(c, invited_at=utc(2026, 11, 23, 4, 30))  # 22 Nov, 23:30 in Toronto: before the range

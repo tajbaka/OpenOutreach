@@ -112,7 +112,7 @@ A notice that matches nobody stays stored with no links.
 - Unbound campaigns (no immutable message version) have no per-delivery records, so they show the LinkedIn funnel and the address lookup but no email sent, bounce or reply numbers, no audience (ICP) and no steps or variants.
 - A notice matched by address only (rules 3 and 4) can attribute to the wrong campaign when one address was emailed from several. Rule 4 links the person but no campaign.
 - At most 400 new messages are read per mailbox per scan; large backlogs need several Refresh presses.
-- The board's per-person query looks at every person with an invitation or an email stage in the filtered campaigns, whatever the date range, so its cost grows with all-time volume rather than with the range. Against the real database the 30-day board loaded in 2.4 seconds (2026-12-01).
+- The board's per-person query first picks the people with any activity since the start of the previous period (an invitation, acceptance, email-stage task or delivery, email sent, inbound LinkedIn or Gmail message, or campaign-linked hard bounce), so a dated range costs in proportion to recent activity. All time has no lower bound and still reads every person in the filtered campaigns. No index was added; `linkedin_task` is read in full (it has no index on its type or creation time), which is cheap at its current size.
 - A notice larger than 1 MB is parsed from its first 1 MB only.
 - Notices Gmail does not label as delivery failures, or that look nothing like a delivery report, are not found.
 - Replies are detected from stored messages, so a reply the sync has not stored yet is not counted.

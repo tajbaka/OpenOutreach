@@ -177,20 +177,55 @@ _ICP_OPTIONS_SQL = f"""
 # inbound LinkedIn message after the invitation of an accepted person; the email reply is
 # the first inbound Gmail message after the first email; the hard bounce is the first
 # permanent-failure notice linked to this campaign and Lead (emailed people only).
+#
+# `candidates` bounds the work to recent activity. The final filter compares computed
+# columns (replies, the first hard bounce), which Postgres cannot push below the per-deal
+# subplans, so without it every deal of every campaign was computed first. Each candidate
+# branch is a necessary condition for one term of that filter (a minimum at or after
+# `since` is itself a row at or after it), so the candidates are a superset of the rows
+# kept and the result is unchanged. With no lower bound (All time) every deal is a
+# candidate and the other branches are skipped.
 _FACTS_SQL = f"""
-    WITH lookups AS (
+    WITH candidates AS MATERIALIZED (
+        SELECT d.id FROM {_DEAL} d
+         WHERE d.campaign_id = ANY(%(ids)s)
+           AND (%(since)s::timestamptz IS NULL
+                OR d.invitation_sent_at >= %(since)s::timestamptz
+                OR d.connected_at >= %(since)s::timestamptz)
+        UNION
+        SELECT d.id FROM linkedin_task t JOIN {_DEAL} d ON d.id::text = t.payload->>'deal_id'
+         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s)
+           AND t.task_type IN ('enrich_email', 'gmail_follow_up') AND t.created_at >= %(since)s::timestamptz
+        UNION
+        SELECT d.id FROM {_DELIVERY} o
+          JOIN {_ENROLL} e ON e.id = o.enrollment_id
+          JOIN {_DEAL} d ON d.id = e.deal_id
+         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s) AND o.channel = 'gmail'
+           AND (o.created_at >= %(since)s::timestamptz OR o.sent_at >= %(since)s::timestamptz)
+        UNION
+        SELECT d.id FROM crm_message m JOIN {_DEAL} d ON d.lead_id = m.lead_id
+         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s)
+           AND m.sent_at >= %(since)s::timestamptz AND m.direction = 'inbound' AND m.source IN ('linkedin', 'gmail')
+        UNION
+        SELECT d.id FROM {_NOTICE} n JOIN {_DEAL} d ON d.campaign_id = n.campaign_id AND d.lead_id = n.lead_id
+         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s)
+           AND n.kind = 'hard' AND n.received_at >= %(since)s::timestamptz
+    ),
+    lookups AS (
         SELECT t.payload->>'deal_id' AS deal_key,
                min(t.created_at) FILTER (WHERE t.task_type = 'enrich_email') AS lookup_at,
                min(t.created_at) FILTER (WHERE t.task_type = 'gmail_follow_up') AS followup_at
           FROM linkedin_task t
          WHERE t.task_type IN ('enrich_email', 'gmail_follow_up')
+           AND t.payload->>'deal_id' IN (SELECT c.id::text FROM candidates c)
          GROUP BY 1
     ),
     gmail AS (
         SELECT o.enrollment_id, min(o.created_at) AS first_created,
                min(o.sent_at) FILTER (WHERE o.status = 'sent' AND o.sent_at IS NOT NULL) AS first_sent
           FROM {_DELIVERY} o
-         WHERE o.channel = 'gmail'
+          JOIN {_ENROLL} e ON e.id = o.enrollment_id
+         WHERE o.channel = 'gmail' AND e.deal_id IN (SELECT c.id FROM candidates c)
          GROUP BY o.enrollment_id
     ),
     base AS (
@@ -202,13 +237,13 @@ _FACTS_SQL = f"""
                LEAST(lk.lookup_at, g.first_created,
                      CASE WHEN e.id IS NULL THEN lk.followup_at END) AS email_start,
                g.first_sent
-          FROM {_DEAL} d
+          FROM candidates c
+          JOIN {_DEAL} d ON d.id = c.id
           JOIN crm_lead l ON l.id = d.lead_id
           LEFT JOIN {_ENROLL} e ON e.deal_id = d.id
           LEFT JOIN lookups lk ON lk.deal_key = d.id::text
           LEFT JOIN gmail g ON g.enrollment_id = e.id
-         WHERE d.campaign_id = ANY(%(ids)s)
-           AND (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
+         WHERE (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
            AND (d.invitation_sent_at IS NOT NULL OR lk.lookup_at IS NOT NULL OR g.first_created IS NOT NULL
                 OR (e.id IS NULL AND lk.followup_at IS NOT NULL))
     ),
@@ -234,7 +269,7 @@ _FACTS_SQL = f"""
            linkedin_reply_at, email_reply_at, hard_at, hard_reason
       FROM facts
      WHERE %(since)s::timestamptz IS NULL
-        OR GREATEST(invited_at, connected_at, linkedin_reply_at, email_start, email_reply_at, hard_at)
+        OR GREATEST(invited_at, connected_at, linkedin_reply_at, email_start, first_sent, email_reply_at, hard_at)
            >= %(since)s::timestamptz
 """
 
