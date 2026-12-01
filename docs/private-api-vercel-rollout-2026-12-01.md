@@ -136,7 +136,7 @@ The private before/applied policy files and SQL verification receipts are in
 `secrets/gateway/`. The saved-rule screenshot is in
 `artifacts/tailscale-db-access-2026-12-01.jpg`.
 
-**An existing Windows runtime dependency still prevents closing the LAN route.**
+**Historical prerequisite, resolved by the authorized restart below.**
 At 05:57 UTC, `run_gmail_worker` and `run_email_enrichment` each had an established
 PostgreSQL connection to `192.168.18.3`. Their supervisor was PID 31696; the saved
 `.env` already names `100.122.253.85`. Arrange a controlled Windows supervisor
@@ -151,3 +151,40 @@ firewall and `pg_hba.conf` rules. A PostgreSQL rule that expects original
 Tailscale client addresses could lock out working clients without distinguishing
 LAN ingress. The updated Mac handoff carries this observation and the Windows
 runtime prerequisite.
+
+## Authorized Windows supervisor restart, 2026-12-01
+
+After the owner said to perform the restart, preflight verified zero running or
+imminently due tasks for the exact Gmail account's operators (Athena/Chuka/Eddy)
+and Chuka's email enrichment, zero active email/drip submissions, and clear
+stop/restart flags. The 153 pending Chuka Gmail tasks were scheduled for 14:00
+UTC (09:00 Toronto). Historical LinkedIn delivery states were not changed.
+
+The old supervisor's exact process tree and console participants were verified
+before delivering Ctrl+C to its console. All six old Python processes exited;
+no forced kill or duplicate launch was needed. A hidden replacement console
+runs the canonical supervisor from the unchanged `cd9d153` checkout, with
+`--no-update --no-install --no-migrate`. Its process environment preserves the
+prior settings and credentials, replacing only the DATABASE_URL host with the
+already-saved Tailscale address and enabling unbuffered log output. The old
+environment was kept in memory only, not serialized into another secret file.
+
+At 06:24 UTC, actual Gmail worker PID 59216 and email-enrichment PID 57124 each
+had an established PostgreSQL connection to `100.122.253.85`. The old LAN
+connections were gone. Supervisor PID 64140 remains email-only; startup logs
+confirm both worker loops are running. A fresh Chuka heartbeat at 06:22:58 UTC
+was verified in PostgreSQL and through the production Status adapter. Pending
+work counts, sender flags, Git revision and worktree digest matched preflight.
+No code update, migration, campaign mutation or manual test send was performed.
+
+The private receipt is `secrets/gateway/windows-supervisor-tailscale-restart.json`.
+Private stdout/stderr logs are beside it. PIDs are historical observations, not
+instructions for later process termination. Automatic source updates stay
+disabled for this running supervisor; retain those flags on future manual
+launches until the source rollout is separately reviewed.
+
+Windows is now ready for the Mac's host-side database restriction stage. Other
+Mac-local and remote consumers must still be verified there, especially because
+container NAT hides the original client addresses from PostgreSQL. After the
+Mac's changes, repeat Windows/Vercel connectivity checks before retiring old
+Vercel deployments or rotating shared credentials.

@@ -15,13 +15,17 @@ Windows authenticated read-only SQL checks passed over both Tailscale address
 families; a deliberately incorrect DB password was rejected. Preserve database
 credential checks and local Mac access when restricting other network paths.
 
-**Do not close the LAN database route yet.** At 05:57 UTC, Windows still had two
-established SQL connections to `192.168.18.3`: `run_gmail_worker` (PID 44928) and
-`run_email_enrichment` (PID 53740), owned by supervisor PID 31696. Its saved `.env`
-already points to `100.122.253.85`, but the existing worker processes retain the
-old route. Windows must coordinate a safe supervisor restart/reload and verify
-the running clients have switched before the Mac closes LAN access. PIDs are a
-snapshot, not authorization to kill processes. No sender restart was performed.
+**Windows prerequisite completed at 06:24 UTC, 2026-12-01.** The owner explicitly
+authorized the controlled Windows restart after the old LAN connections were
+identified. The old supervisor and its owned workers exited through the normal
+Ctrl+C shutdown path. The replacement uses the same `cd9d153` source with
+`--no-update --no-install --no-migrate` and remains email-only. Its actual Gmail
+and enrichment workers have established connections to `100.122.253.85`; no old
+LAN SQL connection remains. Passwords, sender controls, pending-work counts and
+source/worktree were preserved. The fresh heartbeat also passed readback through
+production Status Checker. See `docs/private-api-mac-lockdown-handoff.md` for the
+next Mac stage. The Mac must still verify its other clients before restricting
+their existing routes.
 
 The Windows Tailscale SQL session reports PostgreSQL server `172.18.0.2/32` and
 client `172.18.0.1/32`, consistent with container forwarding/NAT. Inspect the Mac's
