@@ -1,4 +1,4 @@
-"""Persistent WSGI API. Three exact routes; no SQL, campaign or admin endpoint."""
+"""Persistent WSGI API. Slack and health only; no SQL, campaign or admin endpoint."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -8,7 +8,6 @@ from io import BytesIO
 import json
 import logging
 import os
-from urllib.parse import quote
 
 from outreach_gateway import VERSION
 from outreach_gateway.permissions import check_database, require_local_database
@@ -31,16 +30,12 @@ class Config:
             raise ValueError("The host API requires origin mode")
         keys = {name: env.get(variable, "") for name, variable in KEYS.items()}
         if any(len(value) < 32 for value in keys.values()) or len(set(keys.values())) != len(keys):
-            raise ValueError("Three distinct strong gateway credentials are required")
-        for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "RB2B_WEBHOOK_TOKEN", "LLM_API_KEY", "AI_MODEL"):
+            raise ValueError("Two distinct strong gateway credentials are required")
+        for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "LLM_API_KEY", "AI_MODEL"):
             if not env.get(name):
                 raise ValueError(f"Missing host configuration: {name}")
-        if len(env["RB2B_WEBHOOK_TOKEN"]) < 32:
-            raise ValueError("RB2B provider credential is too short")
-        databases = {"slack": env.get("DATABASE_URL", ""), "rb2b": env.get("RB2B_DATABASE_URL", "")}
-        parsed = [require_local_database(url) for url in databases.values()]
-        if parsed[0]["user"] == parsed[1]["user"]:
-            raise ValueError("Slack and RB2B require different database roles")
+        databases = {"slack": env.get("DATABASE_URL", "")}
+        require_local_database(databases["slack"])
         return cls(keys, databases, env.get("OUTREACH_GATEWAY_RELEASE", "unversioned"))
 
 
@@ -90,8 +85,8 @@ class App:
         self.config, self.probe = config, probe
         self.pool = BackgroundPool()
         if handlers is None:
-            from api import rb2b_webhook, slack_enrich
-            handlers = {"slack": slack_enrich.handler, "rb2b": rb2b_webhook.handler}
+            from api import slack_enrich
+            handlers = {"slack": slack_enrich.handler}
         self.handlers = {name: type("CapturedHandler", (Capture, handler), {}) for name, handler in handlers.items()}
 
     def close(self):
@@ -101,7 +96,7 @@ class App:
         for name, url in self.config.databases.items():
             self.probe(url, name)
         return {"ok": True, "api_version": VERSION, "release": self.config.release,
-                "database_roles_restricted": True, "checked": ["slack", "rb2b"]}
+                "database_roles_restricted": True, "checked": ["slack"]}
 
     def __call__(self, env, start_response):
         batch = Batch(self.pool)
@@ -142,21 +137,15 @@ class App:
             length = int(env.get("CONTENT_LENGTH", "0"))
         except ValueError:
             length = 0
-        if env.get("HTTP_TRANSFER_ENCODING") or not 0 < length <= (65536 if kind == "rb2b" else MAX_BODY):
+        if env.get("HTTP_TRANSFER_ENCODING") or not 0 < length <= MAX_BODY:
             return 413, b'{"error":"invalid_body_size"}', "application/json"
         body = env["wsgi.input"].read(length)
         if len(body) != length:
             return 400, b'{"error":"incomplete_body"}', "application/json"
         headers = {"Content-Type": env.get("CONTENT_TYPE", "")}
-        if kind == "slack":
-            headers.update({"X-Slack-Request-Timestamp": env.get("HTTP_X_SLACK_REQUEST_TIMESTAMP", ""),
-                            "X-Slack-Signature": env.get("HTTP_X_SLACK_SIGNATURE", "")})
-            legacy_path = "/api/slack_enrich"
-        else:
-            # The provider token is a header on the public API connection.
-            # Only the in-memory legacy adapter sees its original query shape.
-            legacy_path = "/api/rb2b_webhook?token=" + quote(env.get("HTTP_X_RB2B_WEBHOOK_TOKEN", ""), safe="")
-        handler = self.handlers[kind](body, headers, legacy_path)
+        headers.update({"X-Slack-Request-Timestamp": env.get("HTTP_X_SLACK_REQUEST_TIMESTAMP", ""),
+                        "X-Slack-Signature": env.get("HTTP_X_SLACK_SIGNATURE", "")})
+        handler = self.handlers[kind](body, headers, "/api/slack_enrich")
         handler.do_POST()
         content_type = dict(handler.response_headers).get("Content-Type", "application/json")
         return handler.status, handler.wfile.getvalue(), content_type

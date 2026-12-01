@@ -1,8 +1,8 @@
-"""RB2B -> durable intake queue; reviewed people become CRM contacts.
+"""Discontinued RB2B receiver (owner decision, 2026-11-30).
 
-RB2B supports a self-contained HTTPS URL, not custom auth headers. Configure
-?token=<RB2B_WEBHOOK_TOKEN>; never log the request path. The token only accepts
-incoming visitor records. This endpoint has no read, send or campaign API.
+HTTP requests return 410 without reading credentials, bodies or the database.
+Historical normalization/storage helpers remain for receipt compatibility tests;
+the endpoint no longer invokes them. Existing records and migrations are retained.
 """
 from __future__ import annotations
 
@@ -299,52 +299,7 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        self._reply(405, {"error": "method_not_allowed"})
+        self._reply(410, {"error": "rb2b_discontinued"})
 
     def do_POST(self):
-        from outreach_gateway.relay import maybe_relay
-        if maybe_relay(self, "rb2b"):
-            return
-        secret = os.environ.get("RB2B_WEBHOOK_TOKEN", "")
-        # Pin intake to the current worker database without changing the
-        # existing Slack function's independently configured DATABASE_URL.
-        database = os.environ.get("RB2B_DATABASE_URL", "")
-        if len(secret) < 32 or not database:
-            self._reply(503, {"error": "intake_not_configured"})
-            return
-        if not authorized(self.path, secret):
-            self._reply(401, {"error": "unauthorized"})
-            return
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            size = 0
-        if not 0 < size <= MAX_BODY_BYTES:
-            self._reply(413, {"error": "invalid_body_size"})
-            return
-        if self.headers.get("Content-Type", "").split(";", 1)[0].lower().strip() != "application/json":
-            self._reply(415, {"error": "json_required"})
-            return
-        try:
-            body = self.rfile.read(size)
-            if len(body) != size:
-                raise InvalidVisitor("incomplete_body")
-            visitor = normalize_visitor(json.loads(body))
-        except (ValueError, UnicodeError):
-            self._reply(400, {"error": "invalid_visitor"})
-            return
-        try:
-            with psycopg.connect(database, connect_timeout=5) as conn:
-                conn.execute("SET LOCAL statement_timeout='8s'")
-                conn.execute("SET LOCAL lock_timeout='3s'")
-                result = store_visitor(conn, visitor)
-            # The connection context commits before a 2xx acknowledgement.
-        except IdentityConflict:
-            notify_intake_failure("identity_or_storage_review_required")
-            self._reply(409, {"error": "identity_or_storage_review_required"})
-            return
-        except psycopg.Error:
-            notify_intake_failure("storage_unavailable")
-            self._reply(503, {"error": "storage_unavailable"})
-            return
-        self._reply(200, result)
+        self._reply(410, {"error": "rb2b_discontinued"})

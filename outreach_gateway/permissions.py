@@ -15,11 +15,7 @@ SLACK_WRITE = {
     "linkedin_slackreplydraftjob": ("INSERT", "UPDATE"),
     "linkedin_linkedinfeedcomment": ("INSERT", "UPDATE"),
 }
-RB2B_READ = ("auth_user", "linkedin_linkedinprofile", "crm_lead",
-             "linkedin_rb2bvisitor", "linkedin_linkedindiscoverylead")
-RB2B_WRITE = {"linkedin_rb2bvisitor": ("INSERT", "UPDATE"),
-              "linkedin_linkedindiscoverylead": ("INSERT", "UPDATE")}
-GRANTS = {"slack": (SLACK_READ, SLACK_WRITE), "rb2b": (RB2B_READ, RB2B_WRITE)}
+GRANTS = {"slack": (SLACK_READ, SLACK_WRITE)}
 
 
 def require_local_database(url):

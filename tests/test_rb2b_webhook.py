@@ -111,15 +111,16 @@ def fake_handler(raw, token, content_type="application/json"):
     return h
 
 
-def test_http_rejects_before_database_access(monkeypatch):
+def test_discontinued_http_rejects_before_database_access(monkeypatch):
     monkeypatch.setenv("RB2B_WEBHOOK_TOKEN", "s" * 40)
     monkeypatch.setenv("RB2B_DATABASE_URL", "synthetic-never-used")
     connect = Mock(side_effect=AssertionError("must not connect"))
     monkeypatch.setattr(api.psycopg, "connect", connect)
     for token, payload, content_type, expected in [
-        ("wrong", visitor(), "application/json", 401),
-        ("s" * 40, [], "application/json", 400),
-        ("s" * 40, visitor(), "text/plain", 415),
+        ("wrong", visitor(), "application/json", 410),
+        ("s" * 40, [], "application/json", 410),
+        ("s" * 40, visitor(), "text/plain", 410),
+        ("s" * 40, visitor(), "application/json", 410),
     ]:
         h = fake_handler(payload, token, content_type)
         h.do_POST()
@@ -127,13 +128,15 @@ def test_http_rejects_before_database_access(monkeypatch):
     connect.assert_not_called()
 
 
-def test_http_storage_failure_never_acknowledged(monkeypatch):
+def test_discontinued_http_does_not_attempt_storage(monkeypatch):
     monkeypatch.setenv("RB2B_WEBHOOK_TOKEN", "s" * 40)
     monkeypatch.setenv("RB2B_DATABASE_URL", "synthetic-never-used")
-    monkeypatch.setattr(api.psycopg, "connect", Mock(side_effect=api.psycopg.OperationalError("private diagnostic")))
+    connect = Mock(side_effect=api.psycopg.OperationalError("private diagnostic"))
+    monkeypatch.setattr(api.psycopg, "connect", connect)
     h = fake_handler(visitor(), "s" * 40)
     h.do_POST()
-    h.send_response.assert_called_once_with(503)
+    h.send_response.assert_called_once_with(410)
+    connect.assert_not_called()
     assert b"private diagnostic" not in h.wfile.getvalue()
 
 

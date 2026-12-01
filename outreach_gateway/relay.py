@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-ROUTES = {"slack": "/v1/slack/interactions", "rb2b": "/v1/rb2b/intake", "health": "/v1/health"}
+ROUTES = {"slack": "/v1/slack/interactions", "health": "/v1/health"}
 KEYS = {name: f"OUTREACH_GATEWAY_{name.upper()}_KEY" for name in ROUTES}
 MAX_BODY = 512 * 1024
 MAX_RESPONSE = 1024 * 1024
@@ -68,6 +68,9 @@ def forward(handler, kind, body, provider_headers=None, *, environ=None):
 
 
 def maybe_relay(handler, kind):
+    if kind != "slack":
+        reply(handler, 404, b"not found")
+        return True
     # Set only by the in-process origin adapter, never by request headers.
     if getattr(handler, "_gateway_origin", False) is True:
         return False
@@ -81,7 +84,7 @@ def maybe_relay(handler, kind):
         if handler.headers.get("Transfer-Encoding"):
             raise ValueError("Unsupported framing")
         length = int(handler.headers.get("Content-Length", "0"))
-        if not 0 < length <= (65536 if kind == "rb2b" else MAX_BODY):
+        if not 0 < length <= MAX_BODY:
             raise ValueError("Invalid size")
         body = handler.rfile.read(length)
         if len(body) != length:
@@ -103,13 +106,5 @@ def maybe_relay(handler, kind):
             return True
         headers = {"X-Slack-Request-Timestamp": timestamp, "X-Slack-Signature": signature,
                    "Content-Type": "application/x-www-form-urlencoded"}
-    else:
-        from api.rb2b_webhook import authorized
-        secret = os.environ.get("RB2B_WEBHOOK_TOKEN", "")
-        if not authorized(handler.path, secret):
-            reply(handler, 401, b"unauthorized")
-            return True
-        headers = {"X-RB2B-Webhook-Token": secret,
-                   "Content-Type": handler.headers.get("Content-Type", "")}
     forward(handler, kind, body, headers)
     return True

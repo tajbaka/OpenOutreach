@@ -20,7 +20,7 @@ from outreach_gateway.permissions import GRANTS, check_database, require_local_d
 from outreach_gateway.relay import KEYS
 
 ROLES = {name: "openoutreach_gateway_" + name for name in GRANTS}
-PROVIDER_KEYS = ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "RB2B_WEBHOOK_TOKEN", "LLM_API_KEY", "AI_MODEL")
+PROVIDER_KEYS = ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "LLM_API_KEY", "AI_MODEL")
 
 
 def apply_grants(conn, kind, password):
@@ -76,12 +76,11 @@ def main():
     env = {"OUTREACH_GATEWAY_MODE": "origin", "OUTREACH_GATEWAY_RELEASE": args.release,
            **{variable: secrets.token_urlsafe(48) for variable in KEYS.values()},
            **{key: provider[key] for key in PROVIDER_KEYS}}
-    for optional in ("LLM_API_BASE", "RB2B_SLACK_CHANNEL_ID"):
+    for optional in ("LLM_API_BASE",):
         if provider.get(optional):
             env[optional] = provider[optional]
-    for name, role in ROLES.items():
-        env["DATABASE_URL" if name == "slack" else "RB2B_DATABASE_URL"] = make_conninfo(
-            **{**params, "user": role, "password": passwords[name]})
+    env["DATABASE_URL"] = make_conninfo(
+        **{**params, "user": ROLES["slack"], "password": passwords["slack"]})
     with psycopg.connect(admin_url, connect_timeout=4, options="-c statement_timeout=5000 -c lock_timeout=1000") as conn:
         actual = str(conn.execute("SELECT system_identifier FROM pg_control_system()").fetchone()[0])
         if actual != args.expected_system_id:
@@ -99,8 +98,7 @@ def main():
             os.fsync(stream.fileno())
         for name in ROLES:
             apply_grants(conn, name, passwords[name])
-    for name in ROLES:
-        check_database(env["DATABASE_URL" if name == "slack" else "RB2B_DATABASE_URL"], name)
+    check_database(env["DATABASE_URL"], "slack")
     print("Created and verified restricted gateway roles. Private configuration: " + str(args.output))
 
 

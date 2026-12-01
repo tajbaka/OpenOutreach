@@ -1,3 +1,3 @@
-"""Authenticated HTTP boundary for the existing Slack and RB2B integrations."""
+"""Authenticated HTTP boundary for Slack interactions and database readiness."""
 
 VERSION = "1"

@@ -18,7 +18,6 @@ from outreach_gateway.runtime import BackgroundBusy, BackgroundPool, Batch, defe
 
 KEYS = {name: name + "_" + "x" * 40 for name in relay.ROUTES}
 SLACK_SECRET = "test-only-slack-signing-secret"
-RB2B_TOKEN = "test-only-rb2b-token-" + "x" * 40
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +25,6 @@ def isolated(monkeypatch):
     monkeypatch.setenv("OUTREACH_GATEWAY_MODE", "relay")
     monkeypatch.setenv("OUTREACH_GATEWAY_URL", "https://gateway.example.test")
     monkeypatch.setenv("SLACK_SIGNING_SECRET", SLACK_SECRET)
-    monkeypatch.setenv("RB2B_WEBHOOK_TOKEN", RB2B_TOKEN)
     monkeypatch.setattr(slack_enrich, "SLACK_SIGNING_SECRET", SLACK_SECRET)
     for kind, variable in relay.KEYS.items():
         monkeypatch.setenv(variable, KEYS[kind])
@@ -49,7 +47,7 @@ def invoke(app, path, *, key="", body=b"", method="POST", headers=None, query=""
 
 @pytest.fixture
 def app():
-    instance = App(Config(KEYS, {"slack": "fake-slack", "rb2b": "fake-rb2b"}, "test-release"),
+    instance = App(Config(KEYS, {"slack": "fake-slack"}, "test-release"),
                    probe=lambda *_: None)
     yield instance
     instance.close()
@@ -71,6 +69,7 @@ def test_health_is_authenticated_read_only_and_not_a_write_capability(app):
     response = invoke(app, relay.ROUTES["health"], key=KEYS["health"], method="GET")
     assert response["status"] == 200
     assert json.loads(response["body"])["database_roles_restricted"] is True
+    assert json.loads(response["body"])["checked"] == ["slack"]
     assert response["headers"]["Cache-Control"] == "no-store"
     assert invoke(app, relay.ROUTES["health"], key=KEYS["health"])["status"] == 405
     assert invoke(app, relay.ROUTES["health"], key=KEYS["health"], method="GET", query="sql=SELECT+1")["status"] == 404
@@ -99,10 +98,13 @@ def test_origin_requires_slack_signature_even_with_gateway_key(app):
     assert invoke(app, relay.ROUTES["slack"], key=KEYS["slack"], body=body, headers=mapped)["status"] == 401
 
 
-def test_origin_requires_original_rb2b_token(app, monkeypatch):
+def test_retired_rb2b_route_absent_even_with_old_credentials(app, monkeypatch):
+    old_key = "old-rb2b-key-" + "x" * 40
+    monkeypatch.setenv("OUTREACH_GATEWAY_RB2B_KEY", old_key)
     monkeypatch.setenv("RB2B_DATABASE_URL", "fake-configured-database")
-    response = invoke(app, relay.ROUTES["rb2b"], key=KEYS["rb2b"], body=b"{}")
-    assert response["status"] == 401
+    for key in ("", old_key, *KEYS.values()):
+        response = invoke(app, "/v1/rb2b/intake", key=key, body=b"{}")
+        assert response["status"] == 404
 
 
 def install_transport(app, monkeypatch):
@@ -143,18 +145,29 @@ def test_signed_slack_goes_through_relay_and_real_origin_dispatch(app, monkeypat
     assert requests[0].read() == body
 
 
-def test_rb2b_relay_preserves_body_and_moves_provider_token_out_of_url(app, monkeypatch):
-    requests = install_transport(app, monkeypatch)
+@pytest.mark.parametrize("mode", ["", "legacy", "relay", "origin"])
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_retired_webhook_never_reads_or_dispatches(monkeypatch, mode, method):
+    from unittest.mock import Mock
+    monkeypatch.setenv("OUTREACH_GATEWAY_MODE", mode)
     monkeypatch.setenv("RB2B_DATABASE_URL", "fake-configured")
-    # Valid authentication reaches the existing JSON validator; no DB write.
-    body = b'{"LinkedIn URL":"https://invalid.example.test/in/person"}'
-    outer = Capture(body, {"Content-Type": "application/json"}, "/api/rb2b_webhook?token=" + RB2B_TOKEN)
-    outer._gateway_origin = False
-    assert relay.maybe_relay(outer, "rb2b")
-    assert outer.status == 400
-    assert len(requests) == 1 and requests[0].read() == body
-    assert not requests[0].url.query
-    assert requests[0].headers["X-RB2B-Webhook-Token"] == RB2B_TOKEN
+    monkeypatch.setenv("RB2B_WEBHOOK_TOKEN", "old-token-" + "x" * 40)
+    monkeypatch.setattr(relay, "forward", lambda *a: pytest.fail("Retired webhook forwarded"))
+    monkeypatch.setattr(rb2b_webhook, "notify_intake_failure", lambda *a: pytest.fail("Retired webhook alerted"))
+    captured = type("RetiredHandler", (Capture, rb2b_webhook.handler), {})
+    handler = captured(b'{"valid":"or invalid makes no difference"}', {}, "/api/rb2b_webhook?token=" + "old-token-" + "x" * 40)
+    handler.rfile = Mock(read=Mock(side_effect=AssertionError("Must not read retired intake")))
+    getattr(handler, "do_" + method)()
+    assert handler.status == 410
+    assert json.loads(handler.wfile.getvalue()) == {"error": "rb2b_discontinued"}
+
+
+def test_retired_kind_cannot_relay_even_in_legacy_mode(monkeypatch):
+    monkeypatch.setenv("OUTREACH_GATEWAY_MODE", "legacy")
+    monkeypatch.setattr(relay, "forward", lambda *a: pytest.fail("Retired kind forwarded"))
+    handler = Capture(b"{}", {}, "/api/rb2b_webhook")
+    assert relay.maybe_relay(handler, "rb2b")
+    assert handler.status == 404
 
 
 def test_unsigned_slack_never_reaches_backend(monkeypatch):
@@ -238,7 +251,7 @@ def test_background_saturation_rejects_before_ack_and_releases_reservation():
 
 
 def test_source_provider_token_never_accepted_as_gateway_key(app):
-    assert invoke(app, relay.ROUTES["rb2b"], key=RB2B_TOKEN, body=b"{}")["status"] == 401
+    assert invoke(app, relay.ROUTES["slack"], key=SLACK_SECRET, body=b"{}")["status"] == 401
 
 
 @pytest.mark.parametrize("mode", ["", "origin", "invalid"])
@@ -264,12 +277,14 @@ def test_waitress_over_real_loopback_http(app):
             assert response.status_code == 200 and response.json()["release"] == "test-release"
             assert client.post(base + "/v1/slack/interactions", content=b"{}",
                                headers={"Authorization": "Bearer " + KEYS["health"]}).status_code == 401
+            assert client.post(base + "/v1/rb2b/intake", content=b"{}",
+                               headers={"Authorization": "Bearer " + KEYS["slack"]}).status_code == 404
         # Check rejection at the headers, before uploading an oversized body.
         # Sending the entire body races the server's early close on Windows.
         from http.client import HTTPConnection
         oversized = HTTPConnection("127.0.0.1", int(server.effective_port), timeout=3)
         try:
-            oversized.request("POST", "/v1/rb2b/intake", headers={"Content-Length": str(512 * 1024 + 1)})
+            oversized.request("POST", "/v1/slack/interactions", headers={"Content-Length": str(512 * 1024 + 1)})
             assert oversized.getresponse().status == 413
         finally:
             oversized.close()
@@ -278,7 +293,7 @@ def test_waitress_over_real_loopback_http(app):
         thread.join(timeout=2)
 
 
-def test_host_config_requires_local_distinct_database_roles():
+def test_host_config_requires_local_database_role():
     from outreach_gateway.permissions import require_local_database
     for url in ("postgresql://user:password@public.example.test/db", "postgresql://user:password@100.122.253.85/db", "dbname=db user=test"):
         with pytest.raises(ValueError):
@@ -286,6 +301,27 @@ def test_host_config_requires_local_distinct_database_roles():
     assert require_local_database("postgresql://gateway:password@127.0.0.1/db")["user"] == "gateway"
     with pytest.raises(ValueError):
         require_local_database("host=127.0.0.1 hostaddr=203.0.113.4 user=gateway dbname=db")
+
+
+def test_host_preparation_no_longer_requires_rb2b(tmp_path, monkeypatch, capsys):
+    from outreach_gateway import prepare
+    env = {"OUTREACH_GATEWAY_MODE": "origin", "DATABASE_URL": "postgresql://gateway:password@127.0.0.1/db",
+           **{variable: KEYS[kind] for kind, variable in relay.KEYS.items()},
+           **{key: "synthetic-value" for key in prepare.PROVIDER_KEYS}}
+    config = Config.from_env(env)
+    assert config.databases == {"slack": env["DATABASE_URL"]}
+    assert set(config.keys) == {"slack", "health"}
+    duplicate = {**env, "OUTREACH_GATEWAY_HEALTH_KEY": KEYS["slack"]}
+    with pytest.raises(ValueError, match="distinct"):
+        Config.from_env(duplicate)
+    monkeypatch.setattr("sys.argv", ["prepare", "--admin-env-file", str(tmp_path / "absent.env"),
+                                   "--output", str(tmp_path / "gateway.env")])
+    prepare.main()
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["new_roles"] == {"slack": "openoutreach_gateway_slack"}
+    assert set(plan["grants"]) == {"slack"}
+    assert not any("rb2b" in table for table in plan["grants"]["slack"][0])
+    assert not (tmp_path / "gateway.env").exists()
 
 
 @pytest.mark.parametrize("privileged", [(True, False, False, False, False), (False, False, True, False, False), (False, False, False, False, True)])

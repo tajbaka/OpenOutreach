@@ -2,8 +2,10 @@
 
 ## Compatibility publication
 
-The release now retains the deployed `api/rb2b_webhook.py` unchanged so publishing
-campaign capability does not remove the current collection endpoint. Passive
+The owner discontinued RB2B on 2026-11-30. The private-gateway release retires
+`api/rb2b_webhook.py` with HTTP 410 and removes its gateway route and credentials;
+this supersedes the earlier requirement to keep collection active. Live rollout
+is tracked in `docs/private-api-gateway.md`. Passive
 historical reservation accounting and legacy reply notices remain in
 `linkedin/legacy_rb2b.py`. That module cannot enqueue or send invitations. Its
 outbox drain only handles historical `visitor:` and `reply:` keys; the external

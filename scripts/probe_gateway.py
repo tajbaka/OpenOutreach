@@ -34,16 +34,18 @@ def main():
                         and payload.get("ok") is True and payload.get("database_roles_restricted") is True
                         and payload.get("release") == args.expected_release})
         if args.origin:
-            for name in ("slack/interactions", "rb2b/intake"):
+            for name in ("slack/interactions",):
                 response = client.post(base + "/v1/" + name, headers={"Authorization": "Bearer " + key}, content=b"{}")
                 results.append({"check": "health_key_cannot_write_" + name.split("/")[0], "passed": response.status_code == 401})
             response = client.post(base + "/v1/campaigns", headers={"Authorization": "Bearer " + key}, json={})
             results.append({"check": "campaign_endpoint_absent", "passed": response.status_code == 404})
+            response = client.post(base + "/v1/rb2b/intake", headers={"Authorization": "Bearer " + key}, json={})
+            results.append({"check": "retired_rb2b_route_absent", "passed": response.status_code == 404})
         else:
             response = client.post(base + "/api/slack_enrich", content=b"payload=%7B%7D")
             results.append({"check": "unsigned_slack_denied", "passed": response.status_code == 401})
             response = client.post(base + "/api/rb2b_webhook", json={})
-            results.append({"check": "unauthenticated_rb2b_denied", "passed": response.status_code == 401})
+            results.append({"check": "rb2b_discontinued", "passed": response.status_code == 410})
     print(json.dumps({"checks": results, "outreach_actions": 0}, indent=2))
     return 0 if all(item["passed"] for item in results) else 1
 
