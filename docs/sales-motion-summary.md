@@ -17,7 +17,7 @@ Related references:
 3. Separate process tasks from operating guidance. A task has a completion state; guidance describes how to execute it well.
 4. Record customer language, named people, commitments, dates, and unresolved questions. Mark uncertain facts as unknown.
 5. End every substantive interaction with a concrete next step, owner, and date.
-6. Do not pull pricing, procurement, approval, or signature questions forward before the customer has experienced enough value to answer them meaningfully.
+6. Include a brief preferred buying-route check in the first meeting. Keep pricing, detailed procurement, purchase approval, and signature questions at the later steps where the customer has experienced enough value to answer them meaningfully.
 
 ## Stakeholder roles are not interchangeable
 
@@ -46,6 +46,7 @@ Avoid recording someone as a generic "decision-maker" when the precise role is s
 **Outcome:** Understand the buyer's situation well enough to decide whether and how to continue.
 
 - Learn priorities, organizational dynamics, current approach, desired change, decision criteria, urgency, and the cost of doing nothing.
+- After needs and timing, ask how the prospect would buy Boundera: directly, through an existing reseller, or through a cloud marketplace. Confirm known answers; use one relevant follow-up to identify the partner or marketplace and any onboarding constraint. See the skill's [first-meeting procurement guidance](../skills/boundera-sales-motion/references/discovery-question-design.md#first-meeting-procurement-route).
 - Distinguish executive value from end-user value.
 - Capture account-specific information competitors probably do not know.
 - Keep the call informal and buyer-led. Do not use slides, force a canned qualification script, or give a full product demo.
@@ -182,6 +183,7 @@ Use the least aggressive question that gets the information required at the curr
 | --- | --- | --- |
 | Introductory call | Understand operational ownership | “How are you dividing ownership of this work today?” |
 | Introductory call | Understand urgency | “What made this worth evaluating now?” |
+| Introductory call, after needs and timing | Identify the preferred purchasing route | “If Boundera looks like a fit, would you buy directly, through an existing reseller, or through a cloud marketplace?” |
 | Pre-demo or opening | Define session value | “What are the main one or two things you want to validate today?” |
 | End of demo | Discover the next stakeholder without forcing qualification | “If this works the way you need, what would the natural next step be—and who else would you want involved?” |
 | Pilot planning | Identify purchase approval | “If the pilot is successful, who would need to approve moving forward?” |

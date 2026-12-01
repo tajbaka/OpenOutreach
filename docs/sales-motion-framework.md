@@ -40,6 +40,7 @@ For the concise operating reference and question-timing rules, read [sales-motio
 - Do not show slides or give a product demo.
 - Listen for information that competitors probably do not have.
 - Avoid forcing the buyer through a canned qualification script.
+- Boundera practice: include a brief first-meeting check of the preferred route for buying Boundera, directly, through an existing reseller, or through a cloud marketplace. Confirm the route if already known and identify any onboarding constraint. Follow the [discovery-question guidance](../skills/boundera-sales-motion/references/discovery-question-design.md#first-meeting-procurement-route); this does not complete later procurement tasks or change their stable IDs.
 
 ## 3. Conduct the pre-demo follow-up
 

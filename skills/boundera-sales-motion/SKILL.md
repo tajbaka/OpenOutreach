@@ -21,7 +21,9 @@ Maintain one consistent account tracker without flattening, rebuilding, or casua
 
 - If the user asks to discuss, review, or plan a motion, stay read-only.
 - A direct request to create or update an account tab authorizes that specific Sheet mutation; it does not authorize changes to other tabs or source systems.
-- Never modify `Template`. Never modify `Ramp` unless the user explicitly names it.
+- Never modify `Template`. All account tabs follow the same authorized scope.
+  Use `../boundera-sales-motion-cleanup/SKILL.md` for recorded-stage cleanup; no
+  account is exempt from hiding closed accounts.
 - Never overwrite an existing account tab. Inspect it and update it only when requested.
 - Treat the live `Template` tab as the source of truth. Do not reconstruct the tracker from memory, Markdown, or copied cell values.
 
@@ -134,9 +136,9 @@ Past opportunities that can no longer follow a task are not automatically `Compl
 
 Start with **Confirm context:** followed by one concise, evidence-backed sentence to say after the spoken introductions. Place the numbered questions immediately after that line. The block contains only this context confirmation and the grouped questions; omit welcome/intro scripts, setup, how-to-use instructions, separate purpose or recap sections, meeting metadata, pacing, preparation checklists, and closing scripts. Keep relevant logistics and preparation obligations in the account-status or task-detail fields instead.
 
-Use the Xerox-style hierarchy in [discovery-question-design.md](references/discovery-question-design.md) as the default for new or revised next-call blocks: a bold main line in the form `1. SHORT TOPIC TITLE — “Spoken question?”`, separate indented scenario bullets with bold labels and regular follow-up text, then a deeper-indented, regular-weight `Listen →` note. Use a short uppercase topic title that makes each group easy to scan, and separate groups with a blank line. Preserve the native block dimensions and base formatting; apply native rich text within A5. This is a reusable layout preference, not a requirement to copy Xerox’s questions or sales stage, and does not authorize rewriting other account tabs.
+Use the house call-block hierarchy in [discovery-question-design.md](references/discovery-question-design.md) as the default for new or revised next-call blocks: a bold main line in the form `1. SHORT TOPIC TITLE — “Spoken question?”`, separate indented scenario bullets with bold labels and regular follow-up text, then a deeper-indented, regular-weight `Listen →` note. Use a short uppercase topic title that makes each group easy to scan, and separate groups with a blank line. Preserve the native block dimensions and base formatting; apply native rich text within A5. This is a reusable layout preference, not a requirement to copy the example's questions or sales stage, and does not authorize rewriting other account tabs.
 
-Tailor the questions to the actual participants and sales step. Ask a main question, listen, then select one or two branches for evidence, current process, friction/consequence, ownership, or desired outcome. Do not re-ask preparation-email answers. Put the appropriate next-participant and next-action question in the final group without pulling approval, procurement, or signature questions forward.
+Tailor the questions to the actual participants and sales step. Ask a main question, listen, then select one or two branches for evidence, current process, friction/consequence, ownership, or desired outcome. Do not re-ask preparation-email answers. For a prospect's first meeting, include a brief buying-route question after needs and timing: direct purchase, an existing reseller, or a cloud marketplace. If already answered, confirm the known route instead. Follow the first-meeting procurement guidance in [discovery-question-design.md](references/discovery-question-design.md). Put the appropriate next-participant and next-action question in the final group; detailed procurement, purchase approval, and signature questions remain at their later sales steps.
 
 ### 7. Verify before reporting success
 

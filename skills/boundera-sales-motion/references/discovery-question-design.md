@@ -42,6 +42,23 @@ Choose only the groups relevant to the account and current evidence:
 
 For a normal call, prefer five to eight main questions. Subquestions are operator prompts, not a quota.
 
+## First-meeting procurement route
+
+For a prospect evaluating a Boundera purchase, include a brief buying-route check in the first meeting after needs and timing, before the final next-participant/action group. If reliable preparation answers already establish the route, confirm it instead of repeating discovery. This is about how the prospect would buy Boundera, not how the prospect sells to its own customers; it is not a default qualification question for a pure partnership conversation.
+
+Use a short `BUYING ROUTE` group with a natural question such as:
+
+“If Boundera looks like a fit, would you buy directly, through an existing reseller, or through a cloud marketplace?”
+
+Select only the useful follow-up for the answer:
+
+- **Existing reseller:** “Which partner do you use, and is buying through them required or just preferred?”
+- **Cloud marketplace:** “Which marketplace do you use, and is that required or preferred?”
+- **Direct purchase:** “Would setting up a new software supplier create any delay for your timeline?”
+- **Route unclear:** “Who could help us confirm the usual purchasing route?”
+
+Listen for the exact partner or marketplace, required versus preferred routing, and onboarding or timing constraints. Record the answer and unresolved questions in the existing account context when an account update is authorized. Keep unknowns open. A named reseller or marketplace does not establish that Boundera can transact there; verify availability before promising it. This early check does not establish budget approval or complete later procurement tasks. Leave detailed legal, finance, approval, and signature mapping to the appropriate later steps.
+
 ## Stakeholder discovery by role
 
 Do not collapse everyone into “the decision-maker.” Determine roles from evidence:
@@ -63,7 +80,7 @@ At an introductory call, discover who owns the problem and who should participat
 - “Whose concerns would we need to address?”
 - “If a focused working session makes sense, who should be in the room?”
 
-Do not pull approval, procurement, budget authority, or legal-signature questions forward before the buyer has experienced enough value and the current sales step requires them. Introduce those roles later according to the canonical sales-motion timing.
+Do not pull purchase approval, detailed procurement, budget authority, or legal-signature questions forward before the buyer has experienced enough value and the current sales step requires them. The brief first-meeting procurement-route check above is the explicit exception; introduce the other roles later according to the canonical sales-motion timing.
 
 ## Writing the call block
 
@@ -71,7 +88,7 @@ Order the main questions as the conversation should naturally deepen: broad cont
 
 Begin with **Confirm context:** and one concise sentence confirming known account context and the evaluation focus. Bold only the `Confirm context:` prefix; keep the sentence in regular weight. This is spoken after the introductions; do not write the introductions. Immediately follow with the questions. Do not add setup, how-to-use guidance, a separate purpose/recap, meeting metadata, pacing, preparation checklists, or a separate closing script. Put logistics and seller preparation obligations in the tracker’s account-status or task-detail fields.
 
-Use the Xerox-style hierarchy as the default in the single next-call cell:
+Use this call-block hierarchy as the default in the single next-call cell:
 
 1. A bold main line containing the number, a short uppercase topic title, an em dash, and the spoken question in quotation marks: `1. FOLLOW A REAL FINDING — “Could you walk us through one recent finding?”`. Bold the whole main line, including the question. Keep the topic label distinct from the question; a numbered question alone omits the scanning cue the user prefers.
 2. Separate scenario bullet lines, each prefixed by two em spaces (`U+2003`) and `• `. Bold the scenario label through its colon; keep the quoted follow-up in regular weight.

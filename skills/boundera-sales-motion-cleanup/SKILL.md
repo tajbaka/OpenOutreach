@@ -41,12 +41,9 @@ or partner-tracker contents.
   - **Sales Motions:** `15di85z9AWwXPoShg1MNgezjcIMV4OivRihDFpikPLaQ`.
   If configuration differs, resolve the discrepancy without changing it or
   silently selecting another workbook/account.
-- Never change `Template`; it must remain visible and first. `Ramp` remains
-  protected under the existing sales-motion skill unless the user explicitly
-  names it for cleanup. Preserve their native identities as well as their names.
-  Other tabs moving left may shift Ramp's numeric index; that incidental shift
-  is allowed, while its contents, visibility and relative order among the
-  remaining tabs stay unchanged.
+- Never change `Template`; it must remain visible and first. Apply the same
+  recorded-stage and identity rules to every account; no account has its own
+  exemption. Preserve all tab identities and contents.
 - FedRampGPT is a read-only source for this workflow. Do not edit/sort its ledger,
   alter stages, run publishers or CRM reviews, change campaigns, send messages,
   or create a schedule. Only verified Partnership tabs may be automatically
@@ -202,8 +199,8 @@ Read back through the API and verify:
 - Full native tab order equals the plan: Template first, verified Partnership
   tabs next in stable order, and all remaining tabs in their original relative
   order. All visibility flags outside the reviewed visibility plan are unchanged.
-- Template remains visible and first; Ramp and every unrelated tab retain their
-  prior visibility unless Ramp was explicitly authorized in this run.
+- Template remains visible and first; every tab outside the reviewed visibility
+  plan retains its prior visibility.
 - The source closure/identity evidence still matches. If concurrent edits are
   detected, report them and stop further writes; do not overwrite user changes
   to force verification to pass. Sheets has no human-edit compare-and-swap here.
