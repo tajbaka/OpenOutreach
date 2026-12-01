@@ -302,6 +302,9 @@ class handler(BaseHTTPRequestHandler):
         self._reply(405, {"error": "method_not_allowed"})
 
     def do_POST(self):
+        from outreach_gateway.relay import maybe_relay
+        if maybe_relay(self, "rb2b"):
+            return
         secret = os.environ.get("RB2B_WEBHOOK_TOKEN", "")
         # Pin intake to the current worker database without changing the
         # existing Slack function's independently configured DATABASE_URL.

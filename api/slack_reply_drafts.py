@@ -63,6 +63,9 @@ def parse_job(body, api, *, lead_context=False):
 
 
 def schedule(data, api):
+    from outreach_gateway.runtime import defer_async
+    if defer_async(run, data, api):
+        return
     # Lazy import: other Slack actions do not depend on this runtime facility.
     from vercel.cache.context import get_context
     from vercel.functions import wait_until

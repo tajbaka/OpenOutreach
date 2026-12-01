@@ -1,14 +1,15 @@
 """Slack interaction handler for registered LinkedIn workflow actions.
 
-Deployed as a Vercel serverless Python function. Slack POSTs an interaction
+Deployed behind Vercel, with optional authenticated forwarding to the host API.
+Slack POSTs an interaction
 payload here when the operator picks a provider from the "📞 Get phone
 number" select menu or clicks "Reply on LinkedIn" on an inbound-reply
 notification. The function verifies the Slack request signature, then either
-INSERTs sender tasks into Neon or opens a Slack modal.
+INSERTs sender tasks into PostgreSQL or opens a Slack modal.
 The Task table is the entire contract between this function and the daemon;
 they never talk directly.
 
-The function never imports Django: it talks to Neon with raw psycopg so the
+The function never imports Django: it talks to PostgreSQL with raw psycopg so the
 Vercel deploy stays small. verify_signature / parse_interaction / enqueue_task
 are pure, importable units — exercised by tests/test_slack_enrich.py.
 """
@@ -154,8 +155,12 @@ def _after_ack(work, *args) -> bool:
 
     This is the Vercel wait_until lifecycle private drafts use: registering
     does no I/O, so the caller answers Slack at once. Outside the streaming
-    runtime (local runs, tests) callers do the work before answering instead.
+    runtime, the persistent gateway reserves its own bounded executor capacity.
+    Other local runs and tests do the work before answering instead.
     """
+    from outreach_gateway.runtime import defer
+    if defer(work, *args):
+        return True
     try:
         from vercel.cache.context import get_context
         from vercel.functions import wait_until
@@ -1825,6 +1830,9 @@ class handler(BaseHTTPRequestHandler):
     """Vercel Python entrypoint — Vercel routes POST /api/slack_enrich here."""
 
     def do_POST(self) -> None:  # noqa: N802 — name dictated by BaseHTTPRequestHandler
+        from outreach_gateway.relay import maybe_relay
+        if maybe_relay(self, "slack"):
+            return
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode("utf-8")
         timestamp = self.headers.get("X-Slack-Request-Timestamp", "")
