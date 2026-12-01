@@ -13,12 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 
-from campaign_dashboard import auth, metrics, page, store
+from campaign_dashboard import auth, board, page, store
 from campaign_dashboard.scan import scan_all
 
 MAX_BODY_BYTES = 4096
 NOT_CONFIGURED = "The dashboard is not configured yet."
-_DAYS = {"30": 30, "90": 90, "365": 365, "all": None}
 _CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -70,11 +69,6 @@ def _cookie_value(header: str) -> str:
     return ""
 
 
-def _first(query: dict[str, list[str]], key: str, default: str) -> str:
-    values = query.get(key)
-    return values[0] if values and values[0] != "" else default
-
-
 def _schema_ready(connect) -> bool:
     with connect() as conn:
         return store.tables_ready(conn)
@@ -117,8 +111,8 @@ def respond(
         route = "page"
     elif set(query) == {"action"} and action in ("login", "refresh"):
         route = action
-    elif "action" not in query and view in ("data", "campaign"):
-        route = view
+    elif "action" not in query and view == "board":
+        route = "board"
     else:
         return _json(404, {"error": "not_found"})
 
@@ -154,34 +148,15 @@ def respond(
             return _json(503, {"error": "database_unavailable"})
         return _json(200, {"results": _results_json(results)})
 
-    if route == "campaign":
-        raw_id = query.get("id", [""])[0]
-        if not (raw_id.isascii() and raw_id.isdigit()) or len(raw_id) > 9:
-            return _json(400, {"error": "bad_id"})
-        try:
-            with connect() as conn:
-                detail = metrics.campaign_detail(conn, int(raw_id))
-        except psycopg.OperationalError:
-            return _json(503, {"error": "database_unavailable"})
-        if detail is None:
-            return _json(404, {"error": "not_found"})
-        return _json(200, detail)
-
-    sender = _first(query, "sender", "all")
-    status = _first(query, "status", "all")
-    days_raw = _first(query, "days", "90")
-    if sender not in metrics.SENDERS or status not in metrics.STATUSES or days_raw not in _DAYS:
+    try:
+        filters = board.BoardFilters.from_query(query)
+    except ValueError:
         return _json(400, {"error": "bad_filter"})
     try:
         with connect() as conn:
             if not store.tables_ready(conn):
                 return _json(200, {"setup": False})
-            campaigns = metrics.list_campaigns(conn, sender=sender, status=status, days=_DAYS[days_raw], now=now)
-            mailboxes = store.last_scans(conn)
+            data = board.build_board(conn, filters, now)
     except psycopg.OperationalError:
         return _json(503, {"error": "database_unavailable"})
-    return _json(
-        200,
-        {"setup": True, "schedule": page.SCHEDULE_LABEL, "mailboxes": mailboxes, "campaigns": campaigns},
-    )
-
+    return _json(200, {"setup": True, **data})

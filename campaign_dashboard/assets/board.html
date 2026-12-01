@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Campaign dashboard</title>
+<style>/*BOARD_CSS*/</style></head>
+<body>
+<div class="page">
+<header class="top">
+  <div class="top-title">
+    <h1>Campaign dashboard</h1>
+    <p class="sub">Press Refresh to check Gmail for new bounces</p>
+  </div>
+  <div class="top-refresh">
+    <div id="scans" class="scans"></div>
+    <button id="refresh" type="button" class="btn-primary">Refresh</button>
+  </div>
+</header>
+<div id="refresh-result" class="refresh-result" aria-live="polite"></div>
+<nav class="filters" aria-label="Filters">
+  <label class="filter"><span>Date range</span>
+    <select id="f-range">
+      <option value="7d">Last 7 days</option>
+      <option value="30d">Last 30 days</option>
+      <option value="90d">Last 90 days</option>
+      <option value="month">This month</option>
+      <option value="all">All time</option>
+    </select></label>
+  <label class="filter"><span>Sender</span>
+    <select id="f-sender">
+      <option value="all">All</option>
+      <option value="Arian">Arian</option>
+      <option value="Eddy">Eddy</option>
+      <option value="Athena">Athena</option>
+      <option value="Leili">Leili</option>
+    </select></label>
+  <label class="filter filter-wide"><span>Campaign</span>
+    <select id="f-campaign"><option value="">All campaigns</option></select></label>
+  <label class="filter"><span>Status</span>
+    <select id="f-status">
+      <option value="all">All</option>
+      <option value="active">Active</option>
+      <option value="disabled">Disabled</option>
+      <option value="finished">Finished</option>
+    </select></label>
+  <label class="filter filter-wide"><span>ICP</span>
+    <select id="f-icp"><option value="">All</option></select></label>
+</nav>
+<div id="notices" class="notices"></div>
+<details class="how">
+  <summary>How these numbers work</summary>
+  <ul>
+    <li>Every number counts people, not messages or bounce notices. A person in two campaigns counts once in each.</li>
+    <li>Funnels, rates, the campaign table, the breakdowns and the bounce lists follow a group of people. LinkedIn: people whose invitation was sent in the date range, followed to acceptance and reply whenever those happened. Email: people who reached the email stage in the range (their first address lookup or first planned email), followed through lookup, sending, bounce and reply whenever those happened.</li>
+    <li>The charts over time count events on the day they happened (Toronto time), or by week for All time.</li>
+    <li>Each headline number is compared with the previous period of the same length. A rate's change is in percentage points.</li>
+    <li>A bounce counts only when it is linked to a campaign. "Address found" is inferred from the address on the person's record.</li>
+    <li>Older campaigns without a fixed message version count in the LinkedIn numbers and in the address lookup, but their emails sent, bounces and replies are not tracked per campaign.</li>
+  </ul>
+</details>
+<main id="board" class="board" aria-live="polite"></main>
+</div>
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<script>/*BOARD_JS*/</script>
+</body></html>

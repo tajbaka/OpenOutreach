@@ -6,7 +6,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from campaign_dashboard import auth, http, metrics, page, store
+from campaign_dashboard import auth, board, http, page, store
+from campaign_dashboard.board import BoardFilters
 from campaign_dashboard.scan import ScanResult
 
 PASSWORD = "correct horse battery"
@@ -105,13 +106,12 @@ def test_refresh_reports_a_down_database(rec):
 def ready(monkeypatch):
     calls = []
     monkeypatch.setattr(store, "tables_ready", lambda conn: True)
-    monkeypatch.setattr(store, "last_scans", lambda conn: {"arian_boundera": {"finished_at": NOW}})
 
-    def fake_list(conn, **kwargs):
-        calls.append(kwargs)
-        return [{"id": 1, "name": "C"}]
+    def fake_board(conn, filters, now):
+        calls.append((filters, now))
+        return {"campaigns": [{"id": 1, "name": "C"}], "mailboxes": {}}
 
-    monkeypatch.setattr(metrics, "list_campaigns", fake_list)
+    monkeypatch.setattr(board, "build_board", fake_board)
     return calls
 
 
@@ -119,7 +119,7 @@ def test_signed_out_gets_login_page_and_no_data(rec):
     page_response = call(rec)
     assert page_response.status == 200
     assert b"<form" in page_response.body
-    data = call(rec, path="/dashboard?view=data")
+    data = call(rec, path="/dashboard?view=board")
     assert data.status == 401
     assert jbody(data) == {"error": "signed_out"}
     assert rec.opened == 0
@@ -127,7 +127,7 @@ def test_signed_out_gets_login_page_and_no_data(rec):
 
 def test_cookie_in_the_query_string_is_not_accepted(rec):
     value = auth.issue_cookie(SECRET, int(NOW.timestamp()))
-    response = call(rec, path=f"/dashboard?view=data&{auth.COOKIE_NAME}={value}")
+    response = call(rec, path=f"/dashboard?view=board&{auth.COOKIE_NAME}={value}")
     assert response.status == 401
 
 
@@ -156,45 +156,50 @@ def test_wrong_password_waits_and_sets_no_cookie(rec):
     assert b"<form" in response.body
 
 
-def test_data_route_passes_filters_and_returns_campaigns(rec, ready):
-    response = call(rec, path="/dashboard?view=data&sender=Arian&status=active&days=30", headers=cookie_header())
+def test_board_route_passes_filters_and_returns_the_board(rec, ready):
+    path = "/dashboard?view=board&range=7d&sender=Arian&status=active&campaign=50&icp=aud-a"
+    response = call(rec, path=path, headers=cookie_header())
     assert response.status == 200
-    assert ready == [{"sender": "Arian", "status": "active", "days": 30, "now": NOW}]
-    body = jbody(response)
-    assert body["setup"] is True
-    assert body["schedule"] == page.SCHEDULE_LABEL
-    assert body["mailboxes"] == {"arian_boundera": {"finished_at": NOW.isoformat()}}
-    assert body["campaigns"] == [{"id": 1, "name": "C"}]
+    assert ready == [(BoardFilters(date_range="7d", sender="Arian", status="active", campaign=50, icp="aud-a"), NOW)]
+    assert jbody(response) == {"setup": True, "campaigns": [{"id": 1, "name": "C"}], "mailboxes": {}}
 
 
 def test_empty_filters_use_defaults(rec, ready):
-    call(rec, path="/dashboard?view=data&sender=&status=&days=", headers=cookie_header())
-    assert ready[0]["sender"] == "all" and ready[0]["status"] == "all" and ready[0]["days"] == 90
-
-
-def test_days_all_means_no_window(rec, ready):
-    call(rec, path="/dashboard?view=data&days=all", headers=cookie_header())
-    assert ready[0]["days"] is None
+    call(rec, path="/dashboard?view=board&range=&sender=&status=&campaign=&icp=", headers=cookie_header())
+    call(rec, path="/dashboard?view=board", headers=cookie_header())
+    assert [filters for filters, _ in ready] == [BoardFilters(), BoardFilters()]
 
 
 @pytest.mark.parametrize(
-    "query", ["view=data&days=7", "view=data&status=x", "view=data&sender=Bob", "view=campaign&id=abc"]
+    "query",
+    [
+        "view=board&range=14d",
+        "view=board&range=all&status=x",
+        "view=board&sender=Bob",
+        "view=board&campaign=abc",
+        "view=board&campaign=0",
+        "view=board&campaign=1234567890",
+        "view=board&icp=" + "x" * 161,
+        "view=board&icp=a%0Ab",
+    ],
 )
 def test_bad_filter_values_are_rejected(rec, ready, query):
-    assert call(rec, path=f"/dashboard?{query}", headers=cookie_header()).status == 400
+    response = call(rec, path=f"/dashboard?{query}", headers=cookie_header())
+    assert response.status == 400
+    assert jbody(response) == {"error": "bad_filter"}
+    assert ready == [] and rec.opened == 0
+
+
+@pytest.mark.parametrize("query", ["view=data", "view=campaign&id=5", "view=other"])
+def test_old_and_unknown_views_are_not_found(rec, ready, query):
+    assert call(rec, path=f"/dashboard?{query}", headers=cookie_header()).status == 404
 
 
 def test_missing_tables_report_not_set_up(rec, ready, monkeypatch):
     monkeypatch.setattr(store, "tables_ready", lambda conn: False)
-    response = call(rec, path="/dashboard?view=data", headers=cookie_header())
+    response = call(rec, path="/dashboard?view=board", headers=cookie_header())
     assert jbody(response) == {"setup": False}
     assert ready == []
-
-
-def test_campaign_detail_and_unknown_campaign(rec, monkeypatch):
-    monkeypatch.setattr(metrics, "campaign_detail", lambda conn, cid: {"id": cid} if cid == 5 else None)
-    assert jbody(call(rec, path="/dashboard?view=campaign&id=5", headers=cookie_header())) == {"id": 5}
-    assert call(rec, path="/dashboard?view=campaign&id=6", headers=cookie_header()).status == 404
 
 
 def test_refresh_needs_cookie_and_header(rec):
@@ -223,18 +228,18 @@ def test_database_down_is_a_503(rec):
         raise psycopg.OperationalError("secret detail")
 
     rec.connect = down
-    response = call(rec, path="/dashboard?view=data", headers=cookie_header())
+    response = call(rec, path="/dashboard?view=board", headers=cookie_header())
     assert response.status == 503
     assert jbody(response) == {"error": "database_unavailable"}
     assert b"secret detail" not in response.body
 
 
 def test_a_cancelled_statement_is_a_503(rec, monkeypatch):
-    def slow(conn, **kwargs):
+    def slow(conn, filters, now):
         raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
 
-    monkeypatch.setattr(metrics, "list_campaigns", slow)
-    response = call(rec, path="/dashboard?view=data", headers=cookie_header())
+    monkeypatch.setattr(board, "build_board", slow)
+    response = call(rec, path="/dashboard?view=board", headers=cookie_header())
     assert response.status == 503
     assert jbody(response) == {"error": "database_unavailable"}
 
@@ -245,7 +250,7 @@ def test_a_cancelled_statement_is_a_503(rec, monkeypatch):
 )
 def test_unconfigured_dashboard_is_a_503(rec, bad):
     env = {**ENV, **bad}
-    for method, path in (("GET", "/dashboard"), ("GET", "/dashboard?view=data"), ("POST", "/dashboard?action=login")):
+    for method, path in (("GET", "/dashboard"), ("GET", "/dashboard?view=board"), ("POST", "/dashboard?action=login")):
         response = call(rec, method, path, env=env)
         assert response.status == 503
         assert b"The dashboard is not configured yet." in response.body
@@ -254,10 +259,10 @@ def test_unconfigured_dashboard_is_a_503(rec, bad):
 def test_every_response_forbids_caching(rec, ready):
     cases = [
         call(rec),
-        call(rec, path="/dashboard?view=data"),
+        call(rec, path="/dashboard?view=board"),
         call(rec, "POST", "/dashboard?action=login", body=b"password=nope"),
         call(rec, "POST", "/dashboard?action=login", body=b"password=correct+horse+battery"),
-        call(rec, path="/dashboard?view=data", headers=cookie_header()),
+        call(rec, path="/dashboard?view=board", headers=cookie_header()),
         call(rec, path="/dashboard?nothing=1"),
         call(rec, "DELETE", "/dashboard"),
         call(rec, "POST", "/dashboard", body=b"x" * 5000),
@@ -285,22 +290,38 @@ def test_html_responses_carry_a_strict_content_security_policy(rec):
         ]
 
 
+ASSETS = sorted((ROOT / "campaign_dashboard" / "assets").iterdir())
+
+
+def test_page_inlines_every_asset():
+    assert {path.name for path in ASSETS} == {"board.css", "board.html", "board.js"}
+    for path in ASSETS:
+        if path.suffix != ".html":
+            assert path.read_text() in page.APP_HTML
+
+
 def test_page_copy():
     for text in (
         "not tracked per campaign",
         "The dashboard is not set up yet",
-        "inferred",
+        "(inferred)",
         "Refresh",
         "Last refreshed",
         "more notices remain; press Refresh again",
         "Gmail access needs to be reconnected",
         "last scan failed",
+        "How these numbers work",
+        "Show as table",
+        "Press Refresh to check Gmail for new bounces",
+        'view: "board"',
     ):
         assert text in page.APP_HTML
     # the "Last refreshed" line never shows an exception class name
     assert "+ s.error" not in page.APP_HTML
+    assert "view=data" not in page.APP_HTML and "view=campaign" not in page.APP_HTML
     for document in (page.APP_HTML, page.LOGIN_HTML):
-        assert not re.search(r"https?://", document)
+        # the SVG namespace is an identifier for createElementNS, never fetched
+        assert not re.search(r"https?://", document.replace('"http://www.w3.org/2000/svg"', ""))
 
 
 def test_page_uses_plain_language_labels():
@@ -320,19 +341,19 @@ def test_page_uses_plain_language_labels():
         "LinkedIn follow-up",
         "Arian's mailbox",
         "Eddy's mailbox",
-        "Could not load this section. Open it again to retry.",
     ):
         assert text in page.APP_HTML
 
 
-def test_page_never_builds_markup_from_data():
-    for document in (page.APP_HTML, page.LOGIN_HTML):
-        for banned in ("innerHTML", "insertAdjacentHTML", "document.write", "eval"):
-            assert banned not in document
+@pytest.mark.parametrize("name", ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval", "new Function"])
+def test_page_never_builds_markup_from_data(name):
+    for document in (page.APP_HTML, page.LOGIN_HTML, *(path.read_text() for path in ASSETS)):
+        assert name not in document
 
 
-def test_schedule_label_says_there_is_no_schedule():
-    assert page.SCHEDULE_LABEL == "Press Refresh to check Gmail for new bounces"
+def test_page_loads_nothing_from_elsewhere():
+    for document in (page.APP_HTML, *(path.read_text() for path in ASSETS)):
+        assert "<link" not in document and "src=" not in document and "@import" not in document
 
 
 def test_vercel_config_carries_nothing_for_the_dashboard():

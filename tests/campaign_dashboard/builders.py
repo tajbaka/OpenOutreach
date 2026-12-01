@@ -136,6 +136,12 @@ def bounce(mailbox="arian_boundera", **fields):
     return BounceNotice.objects.create(mailbox=mailbox, **values)
 
 
+def created(obj, when):
+    """Backdate an auto_now_add creation time (Task and OutboundDelivery set it on save)."""
+    type(obj).objects.filter(pk=obj.pk).update(created_at=when)
+    return obj
+
+
 def owned_by(campaign, username):
     """Give the campaign's owner an exact username (the default one carries a unique suffix)."""
     campaign.user.username = username

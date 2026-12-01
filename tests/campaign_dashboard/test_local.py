@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from campaign_dashboard import auth, config, http, local, metrics, page, store
+from campaign_dashboard import auth, board, config, http, local, page, store
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 DB_URL = "postgresql://dashuser:dbpass@db.example.com:5432/oo"
@@ -151,15 +151,12 @@ def test_the_page_opens_signed_in_without_a_cookie(tmp_path, gmail_dir):
     assert b"Refresh" in response.body
 
 
-def test_the_data_view_answers_json(tmp_path, gmail_dir, monkeypatch):
+def test_the_board_view_answers_json(tmp_path, gmail_dir, monkeypatch):
     monkeypatch.setattr(store, "tables_ready", lambda conn: True)
-    monkeypatch.setattr(store, "last_scans", lambda conn: {})
-    monkeypatch.setattr(metrics, "list_campaigns", lambda conn, **kw: [{"id": 1}])
-    response = make_app(tmp_path, gmail_dir).handle("GET", "/dashboard?view=data", {"host": "127.0.0.1:8787"}, b"")
+    monkeypatch.setattr(board, "build_board", lambda conn, filters, now: {"campaigns": [{"id": 1}]})
+    response = make_app(tmp_path, gmail_dir).handle("GET", "/dashboard?view=board", {"host": "127.0.0.1:8787"}, b"")
     assert response.status == 200
-    body = json.loads(response.body)
-    assert body["campaigns"] == [{"id": 1}]
-    assert body["schedule"] == page.SCHEDULE_LABEL
+    assert json.loads(response.body) == {"setup": True, "campaigns": [{"id": 1}]}
 
 
 def test_a_garbage_cookie_from_the_caller_is_replaced(tmp_path, gmail_dir):

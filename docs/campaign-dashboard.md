@@ -31,28 +31,51 @@ The server listens on `127.0.0.1` only and answers only requests whose `Host` is
 
 ## What the page shows
 
-One row per campaign, with filters for sender (all, Arian, Eddy, Athena, Leili), status (all, active, disabled, finished) and period (30 days, 90 days, 1 year, all). A campaign is in the period if an invitation or a delivery was sent in it. Click a row for the detail view: by audience, by step, by variant, and the list of bounced people.
+A board in the style of a PostHog dashboard. One filter row at the top scopes every card below it:
 
-Every number counts people (Leads), not messages or notices. A percentage is blank when its denominator is zero.
+| Filter | Values | Default |
+|---|---|---|
+| Date range | Last 7 days, Last 30 days, Last 90 days, This month, All time | Last 30 days |
+| Sender | All, Arian, Eddy, Athena, Leili | All |
+| Campaign | All campaigns, or one (the list shows name, sender and status, narrowed by the sender and status filters) | All |
+| Status | All, Active, Disabled, Finished | All |
+| ICP | All, or one audience key used by the filtered campaigns | All |
 
-LinkedIn funnel:
+The filters live in the address bar after `#` (for example `#range=30d&sender=Arian&campaign=50`), so a reload or a bookmark keeps them and they never reach the server log. They hold only ids, keys and fixed words. Days are Toronto days. The header shows when each mailbox was last refreshed and the Refresh button.
 
-- Invited: people with an invitation sent.
-- Accepted: invited people who are connected. Rate is accepted / invited.
-- Replied: accepted people with an inbound LinkedIn message after the invitation. Rate is replied / accepted.
-- Follow-ups: per step, deliveries sent, failed and unclear.
+### How the date range applies
 
-Email funnel (only for version-bound campaigns; an unbound campaign shows its address lookup only):
+- **Funnels and rates follow a group of people (a cohort).** LinkedIn: people whose invitation was sent in the range, followed to acceptance and reply whenever those happened. Email: people who reached the email stage in the range (the earliest of their first address-lookup task and their first Gmail delivery being created), followed through lookup, sending, bounce and reply whenever those happened. An invitation sent before the range is not in the funnel even if it was accepted inside it.
+- **Charts over time count events on the day they happened**: invites sent, acceptances, emails sent, hard bounces, LinkedIn replies, email replies. Up to 90 days (and This month) they are daily; All time is weekly, weeks starting on Monday.
+- **Each headline number is compared with the previous period of the same length** (the same span of time just before the range starts). A rate's change is in percentage points. All time has no comparison.
+- The campaign table, the breakdowns, the bounce reasons and the bounced-address list follow the same cohorts as the funnels.
+- Older campaigns without a fixed message version cannot tie their email sending, bounces and replies to one campaign. Their people count in the LinkedIn numbers and in "reached the email stage / address found / not found / no answer", and are left out of every later email step. The page says how many campaigns that leaves out whenever the filtered set has any.
 
-- Reached lookup: people whose email step started (an address-lookup task or a Gmail delivery exists).
-- Address found: reached people with an address. Not found: no address and at least one provider answered. No answer: no address and no provider answer yet. Each is a share of reached.
-- Held: people whose next email waits on an attachment hold.
-- Emailed: people with at least one Gmail delivery sent.
-- Hard bounced: emailed-campaign people with a permanent-failure notice linked to this campaign. Rate is hard bounced / emailed.
-- Delayed: people with only temporary-failure notices (no hard notice).
-- Replied: emailed people with an inbound Gmail message after their first email. Rate is replied / emailed.
+The page carries a short "How these numbers work" note with the same rules.
 
-Bounce notices come from the two sender mailboxes. A notice counts in a campaign only when it is linked to one. The detail view shows, for each bounced person, the reason, the step, how the notice was matched, the number of emails sent after the bounce and whether a later email is still queued.
+### Cards, top to bottom
+
+1. **Headline numbers**: Invites sent, Acceptance rate, LinkedIn reply rate, People emailed, Hard bounce rate, Email reply rate. Each tile shows the value, the people behind a rate, the change against the previous period (an arrow and a sign, green when better and red when worse; a rise in hard bounces is worse) and a small line of the matching daily events.
+2. **LinkedIn funnel**: Invited, Accepted, Replied, each with its count and its share of the first step, and between steps the share converted and the number who dropped off.
+3. **Email funnel**: Reached email stage, Address found (inferred), Emailed, Delivered (emailed minus hard-bounced), Replied, with the same figures. Under "Address found" it says how many without an address were not found and how many have no answer yet.
+4. **Outreach over time**: invites sent, acceptances and emails sent.
+5. **Responses over time**: LinkedIn replies, email replies and hard bounces (people, on the day of their first reply or first hard bounce). It is a separate chart because its numbers are much smaller.
+6. **Campaigns compared**: one row per campaign with people in the range: campaign, sender, status, invited, acceptance rate, LinkedIn reply rate, emailed, hard bounce rate, email reply rate, with a small bar for each rate. Click a column to sort (invited, highest first, by default); click a campaign to filter the whole board to it.
+7. **Breakdown**: pick ICP, sequence step, copy variant or sender, and a rate; the groups are ranked as bars, each labelled with the rate and the number of people behind it. Steps and variants exist only for version-bound campaigns. By step and variant, the acceptance rate is for LinkedIn invites (accepted / sent), the LinkedIn reply rate is replies credited to that LinkedIn step over accepted people who got it, and the email rates are over people sent that email; a reply is credited to the last step of its channel sent before it, and a hard bounce to the email its notice is linked to.
+8. **Bounce reasons**: hard-bounced people by reason (no such mailbox, blocked by the recipient's server, mail loop, mailbox full, server unreachable, other).
+9. **Bounced addresses**: one row per bounced person (address, name, company, bounced or delayed, reason with code, step, received, how it was matched, emails sent after the bounce, whether a later email is still queued), newest first, at most 200 with a count of the rest.
+
+Every chart shows its values on hover or keyboard focus and has a "Show as table" switch. An empty card says so in one line. While new data loads, the previous numbers stay on screen, dimmed. The page follows the computer's light or dark setting.
+
+### Measures
+
+Every number counts people (Leads), not messages or notices; a person in two campaigns counts once in each. A percentage is blank when its denominator is zero.
+
+- Invited: people with an invitation sent. Accepted: invited people who are connected; rate accepted / invited. Replied: accepted people with an inbound LinkedIn message after the invitation; rate replied / accepted.
+- Reached the email stage: an address-lookup task or a Gmail delivery exists. Address found: an address is on the person's record (inferred). Not found: no address and at least one provider answered. No answer: no address and no provider answer yet.
+- Emailed: at least one Gmail delivery sent. Hard bounced: emailed people with a permanent-failure notice linked to this campaign; rate hard bounced / emailed. Replied: emailed people with an inbound Gmail message after their first email; rate replied / emailed.
+
+Bounce notices come from the two sender mailboxes. A notice counts in a campaign only when it is linked to one.
 
 ## How bounces are found and matched
 
@@ -75,7 +98,7 @@ A notice that matches nobody stays stored with no links.
 - A mailbox is refused with "running" while a scan is open and with "cooldown" for 120 seconds after a scan starts. A scan open longer than 600 seconds is closed as abandoned.
 - At most 400 new messages per mailbox per scan. A scan that stops at the cap reports `capped`; press Refresh again.
 - A database error rolls back the uncommitted work and still closes the scan record. One mailbox failing does not stop the other.
-- Every database statement is limited to 20 seconds and waits at most 1 second for a lock; a cancelled statement answers 503.
+- Every database statement is limited to 20 seconds and waits at most 1 second for a lock; a cancelled statement answers 503. One board load runs a fixed seven statements, however many campaigns match.
 - A token Google rejects, or a token for the wrong address, records an error for that mailbox only; the page says which mailbox needs reconnecting. Reconnecting means renewing that sender's token file with the project's existing `manage.py gmail_oauth` command; the dashboard never does it.
 
 ## What it never does
@@ -86,7 +109,7 @@ A notice that matches nobody stays stored with no links.
 
 ## Known limits
 
-- Unbound campaigns (no immutable message version) have no per-delivery records, so they show the LinkedIn funnel and the address lookup but no email sent, bounce or reply numbers.
+- Unbound campaigns (no immutable message version) have no per-delivery records, so they show the LinkedIn funnel and the address lookup but no email sent, bounce or reply numbers, no audience (ICP) and no steps or variants.
 - A notice matched by address only (rules 3 and 4) can attribute to the wrong campaign when one address was emailed from several. Rule 4 links the person but no campaign.
 - At most 400 new messages are read per mailbox per scan; large backlogs need several Refresh presses.
 - A notice larger than 1 MB is parsed from its first 1 MB only.
@@ -95,4 +118,4 @@ A notice that matches nobody stays stored with no links.
 
 ## History
 
-Built on 2026-11-30 as a password-protected Vercel page with an hourly scheduled scan and its own read-only OAuth client. The same day, at the owner's request, it was moved to local-only use: the Vercel functions, the schedule and the consent command were removed. The two bounce tables already exist in the shared database.
+Built on 2026-11-30 as a password-protected Vercel page with an hourly scheduled scan and its own read-only OAuth client. The same day, at the owner's request, it was moved to local-only use: the Vercel functions, the schedule and the consent command were removed. The two bounce tables already exist in the shared database. On 2026-12-01, again at the owner's request, the per-campaign list was replaced by the filterable board described above.
