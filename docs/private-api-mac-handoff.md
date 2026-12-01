@@ -6,13 +6,29 @@ installation or recreate credentials. See `docs/private-api-vercel-rollout-2026-
 for the live deployment IDs, checks and remaining database-network work. The
 installation steps below remain reference material for a fresh host only.
 
-Database access policy update, 2026-12-01: the owner wants all devices enrolled
-in this Tailscale network, including future devices, to be eligible for SQL
-connections. Do not build a per-device allowlist. Preserve database credential
-checks and local Mac access; block direct SQL connections outside the tailnet.
-Confirm a working Windows SQL connection over Tailscale before closing the old
-route, then verify permitted and denied connections after the Mac restriction.
-This policy update alone does not establish that live restrictions are applied.
+Database access update, 2026-12-01: Windows saved and read back a Tailscale grant
+from `autogroup:member` and `autogroup:tagged` to the database Mac's IPv4/IPv6
+addresses on TCP 5432 only. This implements the owner's all-enrolled-devices
+policy, including future devices, without a per-device allowlist. The 12 policy
+tests were accepted; SSH rules and the Mac-only Funnel permission were preserved.
+Windows authenticated read-only SQL checks passed over both Tailscale address
+families; a deliberately incorrect DB password was rejected. Preserve database
+credential checks and local Mac access when restricting other network paths.
+
+**Do not close the LAN database route yet.** At 05:57 UTC, Windows still had two
+established SQL connections to `192.168.18.3`: `run_gmail_worker` (PID 44928) and
+`run_email_enrichment` (PID 53740), owned by supervisor PID 31696. Its saved `.env`
+already points to `100.122.253.85`, but the existing worker processes retain the
+old route. Windows must coordinate a safe supervisor restart/reload and verify
+the running clients have switched before the Mac closes LAN access. PIDs are a
+snapshot, not authorization to kill processes. No sender restart was performed.
+
+The Windows Tailscale SQL session reports PostgreSQL server `172.18.0.2/32` and
+client `172.18.0.1/32`, consistent with container forwarding/NAT. Inspect the Mac's
+actual container/VM port publication and firewall path; do not assume PostgreSQL
+sees original `100.x`/Tailscale IPv6 client addresses or blindly restrict
+`pg_hba.conf` to those ranges. The host must distinguish Tailscale from LAN/public
+ingress before forwarding. Database-host restrictions remain unapplied here.
 
 Use the latest reviewed commit on `codex/private-api-gateway` in a separate
 release directory. Read `docs/private-api-gateway.md`. This supersedes the

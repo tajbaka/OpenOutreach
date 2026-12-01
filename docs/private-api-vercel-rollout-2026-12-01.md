@@ -91,7 +91,8 @@ tailnet-wide policy instead of a per-device allowlist. Existing database
 authentication remains required; tailnet membership grants network reachability,
 not database credentials or additional SQL privileges. Preserve localhost access
 and block direct SQL access outside the tailnet. This is the requested policy;
-it has not yet been applied or verified on the database host.
+it has not yet been applied or verified on the database host. The later Windows
+policy work below implements its Tailscale portion only.
 
 Before narrowing access, verify the actual clients: the two sender computers,
 local Social Studio, local administration and any required maintenance jobs.
@@ -111,3 +112,42 @@ No successful signed Slack action was initiated from Windows/Vercel against
 real outreach data. Synthetic source tests and the operator's Mac checks cover
 that behavior; the live tests here deliberately cover transport, authorization
 and reads. Social Studio's separate cloud-approval trust issue remains deferred.
+
+## Windows follow-up: all enrolled devices, 2026-12-01
+
+The saved Tailscale policy now grants `autogroup:member` and `autogroup:tagged`
+access to `db-mac-v4` and `db-mac-v6` on TCP 5432. It preserves the six actual host
+aliases, tag ownership, empty SSH rules and Mac-only Funnel permission. These
+selectors cover member-owned and tagged devices; see the official
+[selector reference](https://tailscale.com/docs/reference/targets-and-selectors).
+The 12 policy tests were accepted on save. Existing sender/tagged-device SQL
+acceptance and unrelated-port/UDP denials remain. The old two arbitrary
+"unapproved tailnet IP" tests were replaced with a member-identity test and
+external IPv4/IPv6 deny tests: new enrolled devices are now intentionally allowed,
+and nonexistent IPv6 addresses cannot stand in for an enrolled identity. These
+policy tests do not prove the Mac's LAN/public firewall blocks SQL.
+
+Windows authenticated and read `linkedin_daemonheartbeat` using its existing
+database credentials over both the Mac's Tailscale IPv4 and IPv6 addresses, in
+read-only transactions. An incorrect password was rejected. TCP 22 and private
+443 remained blocked from Windows. Both production Vercel health/authorization
+checks passed again after the policy change, including the actual Status adapter.
+The private before/applied policy files and SQL verification receipts are in
+`secrets/gateway/`. The saved-rule screenshot is in
+`artifacts/tailscale-db-access-2026-12-01.jpg`.
+
+**An existing Windows runtime dependency still prevents closing the LAN route.**
+At 05:57 UTC, `run_gmail_worker` and `run_email_enrichment` each had an established
+PostgreSQL connection to `192.168.18.3`. Their supervisor was PID 31696; the saved
+`.env` already names `100.122.253.85`. Arrange a controlled Windows supervisor
+restart/reload, accounting for in-flight work and pinned source, and verify that
+running clients use Tailscale before the Mac restricts LAN access. No sender
+process was restarted or modified during these checks.
+
+PostgreSQL reports the successful Tailscale session as server `172.18.0.2/32`,
+client `172.18.0.1/32`. This is consistent with container forwarding/NAT; the Mac
+must inspect the actual container/VM/host networking before choosing bind,
+firewall and `pg_hba.conf` rules. A PostgreSQL rule that expects original
+Tailscale client addresses could lock out working clients without distinguishing
+LAN ingress. The updated Mac handoff carries this observation and the Windows
+runtime prerequisite.
