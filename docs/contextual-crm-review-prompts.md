@@ -63,9 +63,16 @@ If a required file is missing, safely update the checkout before recreating it.
 > outreach steps even if the referrer declines an introduction; verify the target
 > and prior outreach without asking the referrer again. Write concise Next action, Status, Next review,
 > Last touch and Context cells, retaining detailed evidence privately/in hidden cells.
-> Rank and sort whole rows by contextual priority, weighing verified deal size,
-> current evidence-backed stage, urgency/blockers, buyer engagement, partner
-> potential and actionability. Treat missing value as unknown and distinguish
+> Rank and sort whole rows in the runbook's fixed order. First by relationship:
+> buyer rows (the company is buying, or the contact is one degree from a
+> specific real buyer opportunity) always rank above potential-partner rows,
+> which rank above unqualified rows. Then order buyer rows by sales-cycle stage,
+> closest to close first (Procurement/Legal down to Prospecting), using the
+> manual Active Accounts Stage or the evidence-backed contextual stage when it
+> lags or the account is outside the ledger. Only inside the same group and
+> stage weigh urgency/blockers, verified deal size, buyer engagement and
+> actionability; urgency never lifts a partner row over a buyer row. Record the
+> group, stage used and their basis. Treat missing value as unknown and distinguish
 > quotes/options from committed revenue; never infer value from company size.
 > For Partnership accounts, follow docs/partnership-workflow.md: judge actual
 > referrals, enablement and joint-work commitments independently of buyer stages.

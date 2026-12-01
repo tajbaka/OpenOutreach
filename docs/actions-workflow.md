@@ -375,12 +375,13 @@ timings and operator data survive, and unrelated tabs are unchanged. Rerun the
 duplicate check after applying; a second consolidation pass should propose no
 changes. Report unresolved identity or company collisions separately.
 
-## Rank by contextual priority
+## Rank buyers first, then by stage
 
 For accounts manually classified as `Partnership`, use
 `docs/partnership-workflow.md`. Keep real referral, introduction, seller-access,
 training and joint-work commitments eligible. Rank their concrete effect and
-urgency without treating a partner sandbox as a buyer evaluation or applying
+urgency among the potential-partner rows, below every buyer row, without
+treating a partner sandbox as a buyer evaluation or applying
 sales-stage advancement/close probabilities. The actual referred buyer has its
 own identity, opportunity and follow-ups. Keep service obligations, such as
 Schellman's assessment work for Boundera, distinct from referral outcomes.
@@ -388,9 +389,43 @@ Expected referral batches are not delivered introductions or booked revenue.
 Partnership is neither Closed Won nor Closed Lost. Preserve existing Actions
 item IDs, timing, source evidence and operator notes when reinterpreting context.
 
-After checking eligibility and fulfillment, sort the entire Actions list by
-Codex's judgment of the highest-value next work. Consider these factors together,
-not as a rigid status-first sort or a fixed numeric lead score:
+After checking eligibility and fulfillment, sort the entire Actions list in
+this fixed order (user decision, 2026-12-01). The first two keys are strict:
+urgency, deal size or engagement never lifts a row over a row ahead of it on
+an earlier key.
+
+1. **Relationship group.** Decide it from dated evidence about what the row's
+   open items actually concern:
+   - **Buyer.** The company itself is evaluating or buying Boundera, or the row
+     is one degree from a specific buyer: an adviser, assessor, referrer or
+     partner who is carrying a real buyer's evaluation, purchase decision or
+     delivered introduction. The client's name may be withheld, but the
+     opportunity must be real and specific. Rank it by that buyer's stage.
+   - **Potential partner.** Channel, referral, integration, co-selling or
+     enablement work with no specific buyer opportunity attached. Expected
+     referrals, a partner sandbox, training and an accepted partnership
+     discussion do not make a row a buyer row.
+   - **Unqualified.** Identity, company or relationship is unverified, or the
+     contact is not a buyer or partner (for example a supplier).
+
+   Every buyer row ranks above every potential-partner row, and those rank
+   above unqualified rows. A company row holding both buyer and partner items
+   takes the buyer group. If the manual Active Accounts Stage and the dated
+   evidence disagree about the relationship (a buyer stage on a row whose open
+   work is a partnership, or the reverse), follow the dated evidence, record
+   both in the rationale and report the conflict; never change Active Accounts.
+2. **Sales-cycle stage, buyer rows only.** Closest to close first, in the
+   reverse of the Active Accounts dropdown: Procurement/Legal, Commercial,
+   Sandbox/Pilot, Evaluation, Demo Planning, Discovery, Prospecting. Use the
+   manual Active Accounts Stage for a ledger account. When dated conversation
+   evidence shows that stage lags, or the account is outside the ledger, use
+   the evidence-backed stage mapped to the nearest ledger stage and label it
+   contextual. An Expansion account uses the stage of its new opportunity. A
+   sandbox is not a won deal, and a proposal sent is not Procurement/Legal.
+   Potential-partner rows have no buyer stage: order them among themselves by
+   the concrete effect and urgency rules in `docs/partnership-workflow.md`.
+3. **Judgment inside the same group and stage.** Weigh these factors together,
+   not as a status-first sort or a fixed numeric lead score:
 
 - **Time pressure and blockers:** actual deadlines, promised responses, imminent
   meetings or decisions, and work that unlocks the next step. A small but urgent
@@ -401,10 +436,10 @@ not as a rigid status-first sort or a fixed numeric lead score:
   Record missing amounts as unknown, never zero. Company size, a famous logo or
   generic list pricing alone is not a deal-size estimate. Do not invent win
   probabilities or multiply speculative partner volume into booked revenue.
-- **Stage and buying evidence:** procurement/vendor selection, commercial review,
-  active evaluation or pilot, completed discovery, and early interest. Use dated
-  conversation evidence when recorded stages lag, labeling the contextual stage
-  without changing Active Accounts or CRM. A sandbox is not a won deal.
+- **Buying evidence inside the stage:** how far the account has moved within
+  its stage, such as a named vendor shortlist, a stated decision date or a
+  completed technical review. The stage itself is already key 2; this only
+  separates rows that share it, without changing Active Accounts or CRM.
 - **Engagement and effect:** decision-maker involvement, recent substantive
   replies, a credible customer need, competitive pressure, and how much this
   specific action can advance the relationship. Concrete partner distribution
@@ -415,20 +450,27 @@ not as a rigid status-first sort or a fixed numeric lead score:
   engaged deals just because it is older, or discard an unknown-value lead solely
   because its value is missing.
 
-Use a concise ordinal rank and High/Medium/Low band as review judgments, not
-measured probabilities. Explain the main reason and material uncertainty for
-higher-priority items. A commercially important future action can rank above a
-low-value Ready item; preserve its Planned/Waiting status and actual review date.
+Use a concise ordinal rank that follows this order exactly. The
+High/Medium/Low band is a separate judgment of how much the row's leading
+action matters now; it does not move a row. An elapsed promise to a potential
+partner therefore stays below the buyer rows and shows its urgency through
+its band, Status and Next review, so check those columns as well as the order.
+Explain the main reason and material uncertainty for higher-priority items. A
+later-stage buyer's future action ranks above an earlier-stage buyer's Ready
+item; preserve its Planned/Waiting status and actual review date.
 Priority never makes a future meeting due today, changes a promise or authorizes
 sending. Distinct logical items may rank differently according to what they
-unblock and when they matter; a grouped company row uses its leading item.
+unblock and when they matter; a grouped company row takes the best relationship
+group and latest buyer stage among its open items, then its leading item.
 
-Store rank, band, rationale, value/source/basis, recorded and contextual stage,
+Store rank, band, relationship group and its basis, the stage used and whether
+it is recorded or contextual, rationale, value/source/basis,
 confidence and review timestamp under `priority` in hidden Evidence and the
 private receipt. Add a short priority explanation in a managed block in the
 Context cell's native note, preserving all existing operator note text outside
 that block; this avoids adding more visible columns. Reassess on each review,
-but retain previous order for materially tied items to avoid daily reshuffling.
+but retain previous order for materially tied rows in the same group and stage
+to avoid daily reshuffling.
 Use actual time pressure and then existing stable order to break ties, not an
 alphabetical company sort. Apply the ordering to whole rows, including hidden
 IDs, Notes and native formatting; never sort only the visible columns.
@@ -480,7 +522,7 @@ identity columns and frozen panes remain intact. Deduplicate logical items by
 verified contact plus specific request, then consolidate to one row per
 verified company. Remove only resolved/excluded items or absorbed rows archived
 under the explicit company-row rule; never clear or rebuild the whole workbook. Order the
-full rows by the contextual priority review above, preserving stable IDs, operator Notes,
+full rows by the buyers-first ranking order above, preserving stable IDs, operator Notes,
 cell notes outside the managed priority block, row heights and hidden fields.
 Keep status and date basis explicit so future work is not mistaken for something
 to send today.
