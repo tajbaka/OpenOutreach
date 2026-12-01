@@ -83,12 +83,20 @@ consumer is accounted for.
 Vercel no longer requires direct PostgreSQL access. PostgreSQL listening,
 `pg_hba.conf`, host firewall, router forwarding and Tailscale access rules were
 not changed by this rollout. The database is not yet claimed to be restricted
-to approved laptops.
+to Tailscale and local access.
+
+Owner policy update, 2026-12-01: every device enrolled in the owner's Tailscale
+network may connect to PostgreSQL, including devices added later. Use this
+tailnet-wide policy instead of a per-device allowlist. Existing database
+authentication remains required; tailnet membership grants network reachability,
+not database credentials or additional SQL privileges. Preserve localhost access
+and block direct SQL access outside the tailnet. This is the requested policy;
+it has not yet been applied or verified on the database host.
 
 Before narrowing access, verify the actual clients: the two sender computers,
 local Social Studio, local administration and any required maintenance jobs.
-Use localhost for Mac-local consumers and explicitly approved Tailscale devices
-for remote SQL clients; preserve Mac console recovery. Verify permitted reads
+Use localhost for Mac-local consumers and Tailscale for remote SQL clients;
+preserve Mac console recovery. Verify permitted reads
 and rejected connections before declaring the restriction complete. Windows SSH
 is neither needed nor authorized. No sender restart, migration, campaign/post
 mutation or real send is part of those connectivity checks.

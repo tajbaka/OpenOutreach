@@ -6,6 +6,14 @@ installation or recreate credentials. See `docs/private-api-vercel-rollout-2026-
 for the live deployment IDs, checks and remaining database-network work. The
 installation steps below remain reference material for a fresh host only.
 
+Database access policy update, 2026-12-01: the owner wants all devices enrolled
+in this Tailscale network, including future devices, to be eligible for SQL
+connections. Do not build a per-device allowlist. Preserve database credential
+checks and local Mac access; block direct SQL connections outside the tailnet.
+Confirm a working Windows SQL connection over Tailscale before closing the old
+route, then verify permitted and denied connections after the Mac restriction.
+This policy update alone does not establish that live restrictions are applied.
+
 Use the latest reviewed commit on `codex/private-api-gateway` in a separate
 release directory. Read `docs/private-api-gateway.md`. This supersedes the
 Slack-only a52381b handoff and the discarded three-consumer 50d35d8 handoff.

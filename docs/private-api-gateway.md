@@ -94,7 +94,8 @@ Social Studio's API integration was discarded at the owner's request on
 `/v1/social/queue` route, Social key, or Social role setup in this release.
 Its feature branch was reverted to the unchanged main source. Keep the local
 app's existing SQL path; it can use localhost on the DB Mac or private Tailscale
-connectivity from approved devices. This source change does not configure that
+connectivity from every device enrolled in the owner's tailnet (owner policy,
+2026-12-01), with database authentication still required. This source change does not configure that
 network restriction or fix the independent cloud-approval trust issue. Do not
 start a polling replacement or automatically trust Sanity schedule flags.
 
