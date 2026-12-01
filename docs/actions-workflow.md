@@ -522,7 +522,8 @@ Use a concise ordinal rank that follows this order exactly. The
 High/Medium/Low band is a separate judgment of how much the row's leading
 action matters now; it does not move a row. An elapsed promise to a potential
 partner therefore stays below the buyer rows and shows its urgency through
-its band, Status and Next review, so check those columns as well as the order.
+Status, the one urgency signal still visible, and through its band and Next
+review in the hidden columns.
 Explain the main reason and material uncertainty for higher-priority items. A
 later-stage buyer's future action ranks above an earlier-stage buyer's Ready
 item; preserve its Planned/Waiting status and actual review date.
@@ -558,10 +559,15 @@ Actions is the former Followups tab, retaining its native sheet ID and stable
 UUIDs. The old generated Actions tab is backed up privately and removed. Never
 import its mechanical reminders as obligations without source review.
 
-The visible columns are, in the order the user set on 2026-12-01: Action type,
+The columns are, in the order the user set on 2026-12-01: Action type,
 Person, Company, Relevant ICP, Next action, Status, My status, Notes,
-Next review (Toronto), Last touch (Toronto), Context, LinkedIn, Email / meeting.
-Hidden columns are: Reviewed (Toronto), Followup ID, Contact identity, Evidence.
+Next review (Toronto), Last touch (Toronto), Context, LinkedIn, Email / meeting,
+Reviewed (Toronto), Followup ID, Contact identity, Evidence. The last four are
+hidden system columns. The user also hid Next review, Last touch and
+Email / meeting on 2026-12-01. A hidden column is still part of the contract:
+keep filling and updating all of them exactly as before, including per-item
+numbering, dates and source links. Never hide, unhide, move, resize or delete
+a column; preserve each column's hidden state as found.
 `My status` and Notes are operator-owned. This order is a description, not a
 contract: the user moves columns by hand. On every run, read the live header
 row first and map each exact header to its current column; read and write
@@ -573,12 +579,12 @@ known addresses, original request/opened date, completion evidence, last meaning
 touch, engagement signal, timing basis (promised/scheduled/suggested/conditional),
 and the basis for the decision. Preserve Notes by Followup ID. The 2026-10-23
 refinement repurposes the former Requested column as Action type and retains the
-original request date in Evidence; the hidden columns are the last four of the
-tab (N:Q since `My status` was added), still located by header. Keep Next action to
+original request date in Evidence; hidden columns are located by header like
+every other column. Keep Next action to
 one concrete sentence per numbered item (usually under 30 words) and Context to
 one or two short sentences per item explaining why/what already happened.
 Detailed history belongs in Evidence,
-with the most relevant source link visible. Never claim Last touch is comprehensive
+with the most relevant source link in Email / meeting. Never claim Last touch is comprehensive
 when Slack/text or live LinkedIn is unavailable.
 
 Read live headers, native cell metadata, existing rows, and user notes before
@@ -592,7 +598,7 @@ identity, notes, and formatting. Append after the last populated row, not an A1 
 table. After adding or removing rows, extend the existing filter through the
 last reviewed row, preserving its criteria and sort settings. Apply readable
 row heights to appended rows consistent with the wrapped table. Verify hidden
-identity columns and frozen panes remain intact. Deduplicate logical items by
+identity columns, every column's hidden state and frozen panes remain intact. Deduplicate logical items by
 verified contact plus specific request, then consolidate to one row per
 verified company. Remove only resolved/excluded items or absorbed rows archived
 under the explicit company-row rule; never clear or rebuild the whole workbook. Order the

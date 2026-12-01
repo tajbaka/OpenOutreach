@@ -99,6 +99,8 @@ If a required file is missing, safely update the checkout before recreating it.
 > Read the live header row first and locate every column by its exact header on
 > each run; the user rearranges columns, so never read or write by a remembered
 > letter, and stop if a required header is missing or duplicated.
+> Next review, Last touch and Email / meeting are hidden by the user but still
+> maintained: keep filling them and never change which columns are hidden.
 > Website resource requests (guide, template or other download forms) are out
 > of scope and create no item; website demo requests stay in. Archive existing
 > resource-request-only rows as excluded, not fulfilled, and do not recreate them.
