@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-ROUTES = {"slack": "/v1/slack/interactions", "health": "/v1/health"}
+ROUTES = {"slack": "/v1/slack/interactions", "health": "/v1/health",
+          "social": "/v1/social/queue", "status": "/v1/status/heartbeats"}
 KEYS = {name: f"OUTREACH_GATEWAY_{name.upper()}_KEY" for name in ROUTES}
 MAX_BODY = 512 * 1024
 MAX_RESPONSE = 1024 * 1024

@@ -15,7 +15,12 @@ SLACK_WRITE = {
     "linkedin_slackreplydraftjob": ("INSERT", "UPDATE"),
     "linkedin_linkedinfeedcomment": ("INSERT", "UPDATE"),
 }
-GRANTS = {"slack": (SLACK_READ, SLACK_WRITE)}
+SOCIAL_READ = ("linkedin_linkedinrepost", "linkedin_linkedinpost")
+SOCIAL_WRITE = {table: ("INSERT", "UPDATE") for table in SOCIAL_READ}
+GRANTS = {"slack": (SLACK_READ, SLACK_WRITE), "social": (SOCIAL_READ, SOCIAL_WRITE),
+          "status": (("linkedin_daemonheartbeat",), {})}
+DATABASE_VARS = {"slack": "DATABASE_URL", "social": "OUTREACH_GATEWAY_SOCIAL_DATABASE_URL",
+                 "status": "OUTREACH_GATEWAY_STATUS_DATABASE_URL"}
 
 
 def require_local_database(url):
@@ -44,6 +49,12 @@ def check_database(url, kind):
                         "WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user))").fetchone()[0]:
             raise ValueError("Gateway role must not inherit other roles")
         reads, writes = GRANTS[kind]
+        for table, in conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+            "AND has_table_privilege(current_user,quote_ident(schemaname)||'.'||quote_ident(tablename),'SELECT')"
+        ).fetchall():
+            if table not in reads:
+                raise ValueError("Gateway has an unexpected read grant")
         for table in reads:
             if not conn.execute("SELECT has_table_privilege(current_user,%s,'SELECT')", (table,)).fetchone()[0]:
                 raise ValueError("Missing gateway read grant")

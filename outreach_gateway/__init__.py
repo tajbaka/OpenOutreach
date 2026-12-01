@@ -1,3 +1,3 @@
-"""Authenticated HTTP boundary for Slack interactions and database readiness."""
+"""Scoped HTTP access for Slack, Social Studio, status and database readiness."""
 
 VERSION = "1"

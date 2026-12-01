@@ -1,4 +1,4 @@
-"""Persistent WSGI API. Slack and health only; no SQL, campaign or admin endpoint."""
+"""Persistent scoped HTTP API; no SQL, campaign or admin endpoint."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,7 +10,7 @@ import logging
 import os
 
 from outreach_gateway import VERSION
-from outreach_gateway.permissions import check_database, require_local_database
+from outreach_gateway.permissions import DATABASE_VARS, check_database, require_local_database
 from outreach_gateway.relay import KEYS, MAX_BODY, ROUTES, key_matches
 from outreach_gateway.runtime import BackgroundBusy, BackgroundPool, Batch
 
@@ -28,14 +28,22 @@ class Config:
         env = os.environ if env is None else env
         if env.get("OUTREACH_GATEWAY_MODE") != "origin":
             raise ValueError("The host API requires origin mode")
-        keys = {name: env.get(variable, "") for name, variable in KEYS.items()}
+        enabled = {"slack", "health"}
+        for name in ("social", "status"):
+            if env.get(KEYS[name]) or env.get(DATABASE_VARS[name]):
+                enabled.add(name)
+        keys = {name: env.get(KEYS[name], "") for name in enabled}
         if any(len(value) < 32 for value in keys.values()) or len(set(keys.values())) != len(keys):
-            raise ValueError("Two distinct strong gateway credentials are required")
+            raise ValueError("Each enabled scope requires a distinct strong gateway credential")
         for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "LLM_API_KEY", "AI_MODEL"):
             if not env.get(name):
                 raise ValueError(f"Missing host configuration: {name}")
-        databases = {"slack": env.get("DATABASE_URL", "")}
-        require_local_database(databases["slack"])
+        databases = {name: env.get(variable, "") for name, variable in DATABASE_VARS.items() if name in enabled}
+        parsed = [require_local_database(url) for url in databases.values()]
+        if len({p["user"] for p in parsed}) != len(parsed):
+            raise ValueError("Each integration requires a separate database role")
+        if len({(p.get("host"), p.get("port", "5432"), p["dbname"]) for p in parsed}) != 1:
+            raise ValueError("Integration roles must use the same local database")
         return cls(keys, databases, env.get("OUTREACH_GATEWAY_RELEASE", "unversioned"))
 
 
@@ -96,7 +104,7 @@ class App:
         for name, url in self.config.databases.items():
             self.probe(url, name)
         return {"ok": True, "api_version": VERSION, "release": self.config.release,
-                "database_roles_restricted": True, "checked": ["slack"]}
+                "database_roles_restricted": True, "checked": sorted(self.config.databases)}
 
     def __call__(self, env, start_response):
         batch = Batch(self.pool)
@@ -120,12 +128,12 @@ class App:
     def dispatch(self, env):
         path = env.get("PATH_INFO", "")
         kind = next((name for name, route in ROUTES.items() if route == path), None)
-        if kind is None or env.get("QUERY_STRING"):
+        if kind is None or kind not in self.config.keys or env.get("QUERY_STRING"):
             return 404, b'{"error":"not_found"}', "application/json"
         auth = env.get("HTTP_AUTHORIZATION", "")
         if not auth.startswith("Bearer ") or not key_matches(auth[7:], self.config.keys[kind]):
             return 401, b'{"error":"unauthorized"}', "application/json"
-        if env.get("REQUEST_METHOD") != ("GET" if kind == "health" else "POST"):
+        if env.get("REQUEST_METHOD") != ("GET" if kind in {"health", "status"} else "POST"):
             return 405, b'{"error":"method_not_allowed"}', "application/json"
         if kind == "health":
             try:
@@ -133,6 +141,13 @@ class App:
             except Exception as exc:
                 logger.warning("Gateway readiness failed type=%s", type(exc).__name__)
                 return 503, b'{"ok":false}', "application/json"
+        if kind == "status":
+            from outreach_gateway.status import handle
+            try:
+                return 200, json.dumps(handle(self.config.databases[kind])).encode(), "application/json"
+            except Exception as exc:
+                logger.warning("Heartbeat read failed type=%s", type(exc).__name__)
+                return 503, b'{"error":"heartbeat_unavailable"}', "application/json"
         try:
             length = int(env.get("CONTENT_LENGTH", "0"))
         except ValueError:
@@ -142,6 +157,20 @@ class App:
         body = env["wsgi.input"].read(length)
         if len(body) != length:
             return 400, b'{"error":"incomplete_body"}', "application/json"
+        if kind == "social":
+            from outreach_gateway.social import handle, InvalidRequest, PayloadConflict
+            if env.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower() != "application/json":
+                return 415, b'{"error":"json_required"}', "application/json"
+            try:
+                result = handle(self.config.databases[kind], json.loads(body))
+                return 200, json.dumps(result).encode(), "application/json"
+            except PayloadConflict:
+                return 409, b'{"error":"reference_payload_conflict"}', "application/json"
+            except (InvalidRequest, json.JSONDecodeError, UnicodeError):
+                return 400, b'{"error":"invalid_request"}', "application/json"
+            except Exception as exc:
+                logger.warning("Social queue operation failed type=%s", type(exc).__name__)
+                return 503, b'{"error":"queue_unavailable","outcome":"unknown"}', "application/json"
         headers = {"Content-Type": env.get("CONTENT_TYPE", "")}
         headers.update({"X-Slack-Request-Timestamp": env.get("HTTP_X_SLACK_REQUEST_TIMESTAMP", ""),
                         "X-Slack-Signature": env.get("HTTP_X_SLACK_SIGNATURE", "")})

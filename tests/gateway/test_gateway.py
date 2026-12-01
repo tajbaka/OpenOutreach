@@ -47,7 +47,7 @@ def invoke(app, path, *, key="", body=b"", method="POST", headers=None, query=""
 
 @pytest.fixture
 def app():
-    instance = App(Config(KEYS, {"slack": "fake-slack"}, "test-release"),
+    instance = App(Config(KEYS, {name: "fake-" + name for name in ("slack", "social", "status")}, "test-release"),
                    probe=lambda *_: None)
     yield instance
     instance.close()
@@ -55,7 +55,7 @@ def app():
 
 @pytest.mark.parametrize("kind", relay.ROUTES)
 def test_anonymous_and_wrong_scope_rejected(app, kind):
-    method = "GET" if kind == "health" else "POST"
+    method = "GET" if kind in {"health", "status"} else "POST"
     for key in ("", "bad", KEYS["health" if kind != "health" else "slack"]):
         assert invoke(app, relay.ROUTES[kind], key=key, method=method)["status"] == 401
 
@@ -69,7 +69,7 @@ def test_health_is_authenticated_read_only_and_not_a_write_capability(app):
     response = invoke(app, relay.ROUTES["health"], key=KEYS["health"], method="GET")
     assert response["status"] == 200
     assert json.loads(response["body"])["database_roles_restricted"] is True
-    assert json.loads(response["body"])["checked"] == ["slack"]
+    assert json.loads(response["body"])["checked"] == ["slack", "social", "status"]
     assert response["headers"]["Cache-Control"] == "no-store"
     assert invoke(app, relay.ROUTES["health"], key=KEYS["health"])["status"] == 405
     assert invoke(app, relay.ROUTES["health"], key=KEYS["health"], method="GET", query="sql=SELECT+1")["status"] == 404
@@ -267,7 +267,14 @@ def test_waitress_over_real_loopback_http(app):
     from waitress import create_server
     server = create_server(app, host="127.0.0.1", port=0, threads=2,
                            asyncore_loop_timeout=0.1, max_request_body_size=512 * 1024)
-    thread = threading.Thread(target=server.run, daemon=True)
+    closing = threading.Event()
+    def run_server():
+        try:
+            server.run()
+        except OSError as exc:
+            if not (closing.is_set() and getattr(exc, "winerror", None) == 10038):
+                raise
+    thread = threading.Thread(target=run_server, daemon=True)
     thread.start()
     try:
         base = f"http://127.0.0.1:{server.effective_port}"
@@ -289,6 +296,7 @@ def test_waitress_over_real_loopback_http(app):
         finally:
             oversized.close()
     finally:
+        closing.set()
         server.close()
         thread.join(timeout=2)
 
@@ -306,7 +314,7 @@ def test_host_config_requires_local_database_role():
 def test_host_preparation_no_longer_requires_rb2b(tmp_path, monkeypatch, capsys):
     from outreach_gateway import prepare
     env = {"OUTREACH_GATEWAY_MODE": "origin", "DATABASE_URL": "postgresql://gateway:password@127.0.0.1/db",
-           **{variable: KEYS[kind] for kind, variable in relay.KEYS.items()},
+           **{relay.KEYS[kind]: KEYS[kind] for kind in ("slack", "health")},
            **{key: "synthetic-value" for key in prepare.PROVIDER_KEYS}}
     config = Config.from_env(env)
     assert config.databases == {"slack": env["DATABASE_URL"]}
