@@ -8,8 +8,10 @@ from crm.models import Deal, Lead, Message
 from email_bounces.models import BounceNotice
 from linkedin.enums import ProfileState
 from linkedin.models import (
+    ActionLog,
     Campaign,
     CampaignMessageEnrollment,
+    LinkedInProfile,
     MessageProgram,
     MessageProgramVersion,
     OutboundDelivery,
@@ -140,6 +142,15 @@ def created(obj, when):
     """Backdate an auto_now_add creation time (Task and OutboundDelivery set it on save)."""
     type(obj).objects.filter(pk=obj.pk).update(created_at=when)
     return obj
+
+
+def action_log(campaign, action_type, *, at):
+    """A LinkedIn action the daemon logged for this campaign (older campaigns have no deliveries)."""
+    profile, _ = LinkedInProfile.objects.get_or_create(
+        user=campaign.user, defaults={"linkedin_username": campaign.user.username, "linkedin_password": "x"}
+    )
+    log = ActionLog.objects.create(linkedin_profile=profile, campaign=campaign, action_type=action_type)
+    return created(log, at)
 
 
 def owned_by(campaign, username):

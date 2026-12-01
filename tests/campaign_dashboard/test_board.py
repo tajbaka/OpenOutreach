@@ -352,6 +352,24 @@ def test_one_lead_in_two_campaigns_bounces_only_where_linked(pg):
     assert (rows[second.id]["emailed"], rows[second.id]["hard_bounced"]) == (1, 0)
 
 
+def test_campaign_rows_carry_when_outreach_started_and_last_went_out(pg):
+    bound = b.campaign("bound")
+    invited = b.person(bound, invited_at=NOW - 50 * DAY, connected_at=NOW - 45 * DAY)
+    b.person(bound, invited_at=R)
+    emailed(email_person(bound, at=R, email="late@example.com"), at=NOW - HOUR)
+    b.linkedin_followup(invited, sent_at=NOW - 10 * DAY, status="failed")  # never went out
+    older = b.campaign("older", bound=False)
+    b.person(older, invited_at=R)
+    b.action_log(older, "connect", at=NOW - 60 * DAY)
+    b.action_log(older, "follow_up", at=NOW - 2 * DAY)
+    b.action_log(older, "withdraw_invite", at=NOW - HOUR)  # a withdrawal is not outreach
+
+    rows = {r["name"]: r for r in board(pg)["campaigns"]}
+
+    assert (rows["bound"]["started_on"], rows["bound"]["last_sent_on"]) == (day(NOW - 50 * DAY), day(NOW - HOUR))
+    assert (rows["older"]["started_on"], rows["older"]["last_sent_on"]) == (day(NOW - 60 * DAY), day(NOW - 2 * DAY))
+
+
 # --- filters ---------------------------------------------------------------------
 
 

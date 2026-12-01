@@ -32,7 +32,7 @@
     data: null,
     request: 0,
     breakdown: { dim: "icp", metric: "acceptance_rate" },
-    sort: { key: "invited", dir: -1 },
+    sort: { key: "last_sent_on", dir: -1 },
     hidden: {}
   };
   var cards = {};
@@ -727,6 +727,8 @@
     { key: "name", label: "Campaign", type: "text" },
     { key: "sender", label: "Sender", type: "text" },
     { key: "status", label: "Status", type: "text" },
+    { key: "started_on", label: "Started", type: "date" },
+    { key: "last_sent_on", label: "Last send", type: "date" },
     { key: "invited", label: "Invited", type: "count" },
     { key: "accepted_pct", label: "Acceptance", type: "rate" },
     { key: "linkedin_replied_pct", label: "LinkedIn reply", type: "rate" },
@@ -735,15 +737,45 @@
     { key: "email_replied_pct", label: "Email reply", type: "rate" }
   ];
 
+  // the common orders, offered in the card's "Sort by" menu; a column header click can
+  // also pick any column in either direction
+  var SORTS = [
+    ["last_sent_on", -1, "Most recent send"],
+    ["started_on", -1, "Newest started"],
+    ["started_on", 1, "Oldest started"],
+    ["sender", 1, "Sender"],
+    ["name", 1, "Campaign name"],
+    ["status", 1, "Status"],
+    ["invited", -1, "Most invited"],
+    ["accepted_pct", -1, "Highest acceptance"],
+    ["linkedin_replied_pct", -1, "Highest LinkedIn reply"],
+    ["emailed", -1, "Most emailed"],
+    ["hard_bounced_pct", -1, "Highest hard bounce"],
+    ["email_replied_pct", -1, "Highest email reply"]
+  ];
+
+  function compareValues(x, y, dir) {
+    // an empty value sorts last in either direction
+    if (x === null || x === undefined) { return y === null || y === undefined ? 0 : 1; }
+    if (y === null || y === undefined) { return -1; }
+    if (typeof x === "string") { return dir * x.localeCompare(y); }
+    return dir * (x - y);
+  }
+
   function sortedCampaigns(rows) {
     var key = state.sort.key, dir = state.sort.dir;
+    // ties (one sender's campaigns, equal counts) fall back to the most recent send, then the newest campaign
     return rows.slice().sort(function (a, b) {
-      var x = a[key], y = b[key];
-      if (x === null || x === undefined) { return y === null || y === undefined ? 0 : 1; }
-      if (y === null || y === undefined) { return -1; }
-      if (typeof x === "string") { return dir * x.localeCompare(y); }
-      return dir * (x - y) || b.invited - a.invited;
+      return compareValues(a[key], b[key], dir) ||
+        compareValues(a.last_sent_on, b.last_sent_on, -1) ||
+        b.id - a.id;
     });
+  }
+
+  function dateCell(iso) {
+    var td = el("td", iso ? shortDate(iso) + ", " + localDate(iso).getFullYear() : "–", "num");
+    if (iso) { td.title = longDate(iso); }
+    return td;
   }
 
   function rateCell(value, untracked) {
@@ -760,8 +792,16 @@
     return td;
   }
 
+  function syncSortPicker() {
+    var picker = cards.campaignSort, value = state.sort.key + ":" + state.sort.dir;
+    var known = SORTS.some(function (s) { return s[0] + ":" + s[1] === value; });
+    picker.custom.hidden = known;
+    picker.select.value = known ? value : "custom";
+  }
+
   function renderCampaigns(data) {
     var card = cards.campaigns;
+    syncSortPicker();
     setCard(card, function (v) {
       if (!data.campaigns.length) { v.appendChild(empty("No campaign has people in this period.")); return; }
       var wrap = el("div", null, "table-wrap"), t = el("table", null, "data"), thead = el("thead"), head = el("tr"), body = el("tbody");
@@ -774,7 +814,8 @@
           button.textContent = col.label + (state.sort.dir > 0 ? " ↑" : " ↓");
         }
         button.addEventListener("click", function () {
-          state.sort = { key: col.key, dir: state.sort.key === col.key ? -state.sort.dir : (col.type === "text" ? 1 : -1) };
+          var first = col.type === "text" ? 1 : -1;
+          state.sort = { key: col.key, dir: state.sort.key === col.key ? -state.sort.dir : first };
           renderCampaigns(state.data);
         });
         th.appendChild(button);
@@ -791,6 +832,8 @@
         tr.appendChild(nameCell);
         tr.appendChild(el("td", c.sender));
         tr.appendChild(el("td", label(STATUS_WORDS, c.status)));
+        tr.appendChild(dateCell(c.started_on));
+        tr.appendChild(dateCell(c.last_sent_on));
         tr.appendChild(el("td", whole.format(c.invited), "num"));
         tr.appendChild(rateCell(c.accepted_pct, false));
         tr.appendChild(rateCell(c.linkedin_replied_pct, false));
@@ -863,7 +906,7 @@
       ["email", "Email funnel", "People who reached the email stage in this period, followed to a reply."],
       ["outreach", "Outreach over time", ""],
       ["responses", "Responses over time", ""],
-      ["campaigns", "Campaigns compared", "One row per campaign with people in this period. Click a campaign to filter the board to it.", { wide: true, toggle: false }],
+      ["campaigns", "Campaigns compared", "One row per campaign with people in this period. Started and Last send are its first and latest outreach, all time. Click a campaign to filter the board to it.", { wide: true, toggle: false }],
       ["breakdown", "Breakdown", "Rates by group, highest first; n is the number of people behind each rate."],
       ["reasons", "Bounce reasons", "Hard-bounced people by the reason the receiving server gave."],
       ["bounced", "Bounced addresses", "One row per bounced person, newest first, up to 200.", { wide: true, toggle: false }]
@@ -880,6 +923,22 @@
     var pickers = el("div", null, "card-pickers");
     append(pickers, [el("span", "By"), dimSelect, el("span", "showing"), metricSelect]);
     cards.breakdown.root.insertBefore(pickers, cards.breakdown.view);
+
+    var sortSelect = el("select");
+    sortSelect.setAttribute("aria-label", "Sort campaigns by");
+    SORTS.forEach(function (s) { sortSelect.appendChild(new Option(s[2], s[0] + ":" + s[1])); });
+    var custom = new Option("Column header order", "custom");
+    custom.disabled = true;
+    sortSelect.appendChild(custom);
+    sortSelect.addEventListener("change", function () {
+      var parts = sortSelect.value.split(":");
+      state.sort = { key: parts[0], dir: Number(parts[1]) };
+      if (state.data) { renderCampaigns(state.data); }
+    });
+    var sortPickers = el("div", null, "card-pickers");
+    append(sortPickers, [el("span", "Sort by"), sortSelect]);
+    cards.campaigns.root.insertBefore(sortPickers, cards.campaigns.view);
+    cards.campaignSort = { select: sortSelect, custom: custom };
 
     board.hidden = true;
   }

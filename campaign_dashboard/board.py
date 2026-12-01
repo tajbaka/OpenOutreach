@@ -129,6 +129,10 @@ def _local_day(ts: datetime) -> date:
     return ts.astimezone(TIMEZONE).date()
 
 
+def _day_or_none(ts: datetime | None) -> str | None:
+    return None if ts is None else _local_day(ts).isoformat()
+
+
 def _within(ts: datetime | None, lo: datetime | None, hi: datetime | None) -> bool:
     return ts is not None and (lo is None or ts >= lo) and (hi is None or ts < hi)
 
@@ -154,13 +158,28 @@ def _window(date_range: str, now: datetime) -> tuple[datetime | None, datetime |
 
 # --- queries -----------------------------------------------------------------------
 
+# Each campaign's first and last outreach, all time: invitations, sent messages, and the
+# daemon's connect/follow-up log (the only record older campaigns have of follow-ups).
 _CAMPAIGNS_SQL = f"""
     SELECT c.id, c.name, c.status, u.username,
            (c.active_message_version_id IS NOT NULL OR EXISTS (
                SELECT 1 FROM {_ENROLL} e JOIN {_DEAL} d ON d.id = e.deal_id
-                WHERE d.campaign_id = c.id)) AS bound
+                WHERE d.campaign_id = c.id)) AS bound,
+           LEAST(i.first_at, s.first_at, a.first_at) AS started_at,
+           GREATEST(i.last_at, s.last_at, a.last_at) AS last_sent_at
       FROM linkedin_campaign c
       LEFT JOIN auth_user u ON u.id = c.user_id
+      LEFT JOIN (SELECT campaign_id, min(invitation_sent_at) AS first_at, max(invitation_sent_at) AS last_at
+                   FROM {_DEAL} WHERE invitation_sent_at IS NOT NULL GROUP BY 1) i ON i.campaign_id = c.id
+      LEFT JOIN (SELECT d.campaign_id, min(o.sent_at) AS first_at, max(o.sent_at) AS last_at
+                   FROM {_DELIVERY} o
+                   JOIN {_ENROLL} e ON e.id = o.enrollment_id
+                   JOIN {_DEAL} d ON d.id = e.deal_id
+                  WHERE o.status = 'sent' AND o.sent_at IS NOT NULL
+                  GROUP BY 1) s ON s.campaign_id = c.id
+      LEFT JOIN (SELECT campaign_id, min(created_at) AS first_at, max(created_at) AS last_at
+                   FROM linkedin_actionlog WHERE action_type IN ('connect', 'follow_up')
+                  GROUP BY 1) a ON a.campaign_id = c.id
      WHERE (%(status)s = 'all' OR c.status = %(status)s)
      ORDER BY c.id DESC
 """
@@ -425,6 +444,8 @@ def _campaign_row(campaign: dict, c: Counter) -> dict:
         "name": campaign["name"],
         "sender": campaign["sender"],
         "status": campaign["status"],
+        "started_on": _day_or_none(campaign["started_at"]),
+        "last_sent_on": _day_or_none(campaign["last_sent_at"]),
         "version_bound": bound,
         "invited": c["invited"],
         "accepted": c["accepted"],
@@ -522,7 +543,7 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
         if _active(c):
             campaign_rows.append(_campaign_row(by_id[cid], c))
     excluded_unbound = sum(1 for row in campaign_rows if not row["version_bound"])
-    campaign_rows.sort(key=lambda row: (-row["invited"], -row["id"]))
+    campaign_rows.sort(key=lambda row: (row["last_sent_on"] or "", row["id"]), reverse=True)
 
     icp_rows = []
     for key in sorted(per_icp, key=lambda k: (k is None, k or "")):
