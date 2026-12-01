@@ -1,5 +1,13 @@
 # AGENTS.md
 
+**Contextual CRM native readback:** Use `crm.review_readback.verify_native_readback`
+for preflight and both post-write snapshot comparisons. Follow the scoped
+`ValueEdit` rules in `docs/review-completion-policy.md`: only planned literal
+empty values and explicitly reviewed literal-link replacements may normalize.
+Keep all other native fields exact; never copy observed data into the expected
+plan or replay a submitted write to resolve a readback mismatch. This is a
+verification helper, not an automated contextual decision engine.
+
 **Scheduled CRM review receipts:** Use `crm.review_receipt.review_checkpoint` for
 in-progress phases and `complete_with_holds` after the current source and locked
 six-tab readback checks pass. The writer computes `advisories.holds` from the

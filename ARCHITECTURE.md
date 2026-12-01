@@ -1,5 +1,14 @@
 # Architecture
 
+**Contextual CRM native readback** uses the pure `crm/review_readback.py` helper.
+It compares complete expected and observed native snapshots, excluding only
+CellData's derived display fields. Explicit value edits allow an omitted literal
+empty string and reviewed literal URL link replacement/removal; all other
+values, formulas, links, notes, validation, formatting, IDs and dimensions must
+match. It performs no I/O and grants no completion status. The contextual runner
+still owns source coverage, stable-identity planning, locking, item conservation
+and completion checks. See `docs/review-completion-policy.md`.
+
 **Scheduled contextual CRM receipts** use `crm/review_receipt.py` to keep source
 checkpoints in progress and finalize current completion with the monitor's
 aggregate advisory hold count. The receipt builder requires current discovery,
