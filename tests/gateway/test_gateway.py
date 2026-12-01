@@ -264,7 +264,15 @@ def test_waitress_over_real_loopback_http(app):
             assert response.status_code == 200 and response.json()["release"] == "test-release"
             assert client.post(base + "/v1/slack/interactions", content=b"{}",
                                headers={"Authorization": "Bearer " + KEYS["health"]}).status_code == 401
-            assert client.post(base + "/v1/rb2b/intake", content=b"x" * (512 * 1024 + 1)).status_code == 413
+        # Check rejection at the headers, before uploading an oversized body.
+        # Sending the entire body races the server's early close on Windows.
+        from http.client import HTTPConnection
+        oversized = HTTPConnection("127.0.0.1", int(server.effective_port), timeout=3)
+        try:
+            oversized.request("POST", "/v1/rb2b/intake", headers={"Content-Length": str(512 * 1024 + 1)})
+            assert oversized.getresponse().status == 413
+        finally:
+            oversized.close()
     finally:
         server.close()
         thread.join(timeout=2)
