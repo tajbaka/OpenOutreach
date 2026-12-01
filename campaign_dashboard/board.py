@@ -178,38 +178,19 @@ _ICP_OPTIONS_SQL = f"""
 # the first inbound Gmail message after the first email; the hard bounce is the first
 # permanent-failure notice linked to this campaign and Lead (emailed people only).
 #
-# `candidates` bounds the work to recent activity. The final filter compares computed
-# columns (replies, the first hard bounce), which Postgres cannot push below the per-deal
-# subplans, so without it every deal of every campaign was computed first. Each candidate
-# branch is a necessary condition for one term of that filter (a minimum at or after
-# `since` is itself a row at or after it), so the candidates are a superset of the rows
-# kept and the result is unchanged. With no lower bound (All time) every deal is a
-# candidate and the other branches are skipped.
+# Set-based on purpose: each lookup is one grouped pass (hash join + GROUP BY or DISTINCT
+# ON) joined once to the deals. There is no correlated subquery or LATERAL, whose
+# per-deal loops made this query cost seconds on the real database whatever the range.
+# The reply lookups read the base tables (not the `deals` CTE) so the planner has real
+# column statistics and chooses hash joins; the CTEs are inlined, not materialised.
 _FACTS_SQL = f"""
-    WITH candidates AS MATERIALIZED (
-        SELECT d.id FROM {_DEAL} d
+    WITH deals AS NOT MATERIALIZED (
+        SELECT d.id, d.campaign_id, d.lead_id, d.invitation_sent_at AS invited_at, d.connected_at,
+               e.id AS enrollment_id, e.audience_key AS icp
+          FROM {_DEAL} d
+          LEFT JOIN {_ENROLL} e ON e.deal_id = d.id
          WHERE d.campaign_id = ANY(%(ids)s)
-           AND (%(since)s::timestamptz IS NULL
-                OR d.invitation_sent_at >= %(since)s::timestamptz
-                OR d.connected_at >= %(since)s::timestamptz)
-        UNION
-        SELECT d.id FROM linkedin_task t JOIN {_DEAL} d ON d.id::text = t.payload->>'deal_id'
-         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s)
-           AND t.task_type IN ('enrich_email', 'gmail_follow_up') AND t.created_at >= %(since)s::timestamptz
-        UNION
-        SELECT d.id FROM {_DELIVERY} o
-          JOIN {_ENROLL} e ON e.id = o.enrollment_id
-          JOIN {_DEAL} d ON d.id = e.deal_id
-         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s) AND o.channel = 'gmail'
-           AND (o.created_at >= %(since)s::timestamptz OR o.sent_at >= %(since)s::timestamptz)
-        UNION
-        SELECT d.id FROM crm_message m JOIN {_DEAL} d ON d.lead_id = m.lead_id
-         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s)
-           AND m.sent_at >= %(since)s::timestamptz AND m.direction = 'inbound' AND m.source IN ('linkedin', 'gmail')
-        UNION
-        SELECT d.id FROM {_NOTICE} n JOIN {_DEAL} d ON d.campaign_id = n.campaign_id AND d.lead_id = n.lead_id
-         WHERE %(since)s::timestamptz IS NOT NULL AND d.campaign_id = ANY(%(ids)s)
-           AND n.kind = 'hard' AND n.received_at >= %(since)s::timestamptz
+           AND (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
     ),
     lookups AS (
         SELECT t.payload->>'deal_id' AS deal_key,
@@ -217,53 +198,61 @@ _FACTS_SQL = f"""
                min(t.created_at) FILTER (WHERE t.task_type = 'gmail_follow_up') AS followup_at
           FROM linkedin_task t
          WHERE t.task_type IN ('enrich_email', 'gmail_follow_up')
-           AND t.payload->>'deal_id' IN (SELECT c.id::text FROM candidates c)
          GROUP BY 1
     ),
-    gmail AS (
+    gmail AS NOT MATERIALIZED (
         SELECT o.enrollment_id, min(o.created_at) AS first_created,
                min(o.sent_at) FILTER (WHERE o.status = 'sent' AND o.sent_at IS NOT NULL) AS first_sent
           FROM {_DELIVERY} o
-          JOIN {_ENROLL} e ON e.id = o.enrollment_id
-         WHERE o.channel = 'gmail' AND e.deal_id IN (SELECT c.id FROM candidates c)
+         WHERE o.channel = 'gmail'
          GROUP BY o.enrollment_id
     ),
-    base AS (
-        SELECT d.id, d.campaign_id, d.lead_id, e.audience_key AS icp,
-               d.invitation_sent_at AS invited_at, d.connected_at,
+    linkedin_replies AS (
+        SELECT d.id AS deal_id, min(m.sent_at) AS reply_at
+          FROM {_DEAL} d
+          JOIN crm_message m ON m.lead_id = d.lead_id AND m.source = 'linkedin' AND m.direction = 'inbound'
+                            AND m.sent_at > d.invitation_sent_at
+         WHERE d.campaign_id = ANY(%(ids)s)
+           AND d.invitation_sent_at IS NOT NULL AND d.connected_at IS NOT NULL
+         GROUP BY d.id
+    ),
+    email_replies AS (
+        SELECT d.id AS deal_id, min(m.sent_at) AS reply_at
+          FROM {_DEAL} d
+          JOIN {_ENROLL} e ON e.deal_id = d.id
+          JOIN gmail g ON g.enrollment_id = e.id
+          JOIN crm_message m ON m.lead_id = d.lead_id AND m.source = 'gmail' AND m.direction = 'inbound'
+                            AND m.sent_at > g.first_sent
+         WHERE d.campaign_id = ANY(%(ids)s)
+         GROUP BY d.id
+    ),
+    hard AS (
+        SELECT DISTINCT ON (n.campaign_id, n.lead_id) n.campaign_id, n.lead_id, n.received_at, n.reason
+          FROM {_NOTICE} n
+         WHERE n.kind = 'hard' AND n.campaign_id IS NOT NULL AND n.lead_id IS NOT NULL
+         ORDER BY n.campaign_id, n.lead_id, n.received_at, n.id
+    ),
+    facts AS (
+        SELECT d.id, d.campaign_id, d.icp, d.invited_at, d.connected_at,
                COALESCE(l.email, '') <> '' AS has_email,
                CASE WHEN jsonb_typeof(l.email_providers_tried) = 'array'
                     THEN jsonb_array_length(l.email_providers_tried) ELSE 0 END > 0 AS tried,
                LEAST(lk.lookup_at, g.first_created,
-                     CASE WHEN e.id IS NULL THEN lk.followup_at END) AS email_start,
-               g.first_sent
-          FROM candidates c
-          JOIN {_DEAL} d ON d.id = c.id
+                     CASE WHEN d.enrollment_id IS NULL THEN lk.followup_at END) AS email_start,
+               g.first_sent,
+               lr.reply_at AS linkedin_reply_at,
+               er.reply_at AS email_reply_at,
+               CASE WHEN g.first_sent IS NOT NULL THEN h.received_at END AS hard_at,
+               CASE WHEN g.first_sent IS NOT NULL THEN h.reason END AS hard_reason
+          FROM deals d
           JOIN crm_lead l ON l.id = d.lead_id
-          LEFT JOIN {_ENROLL} e ON e.deal_id = d.id
           LEFT JOIN lookups lk ON lk.deal_key = d.id::text
-          LEFT JOIN gmail g ON g.enrollment_id = e.id
-         WHERE (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
-           AND (d.invitation_sent_at IS NOT NULL OR lk.lookup_at IS NOT NULL OR g.first_created IS NOT NULL
-                OR (e.id IS NULL AND lk.followup_at IS NOT NULL))
-    ),
-    facts AS (
-        SELECT b.*,
-               CASE WHEN b.invited_at IS NOT NULL AND b.connected_at IS NOT NULL THEN (
-                   SELECT min(m.sent_at) FROM crm_message m
-                    WHERE m.lead_id = b.lead_id AND m.source = 'linkedin' AND m.direction = 'inbound'
-                      AND m.sent_at > b.invited_at) END AS linkedin_reply_at,
-               CASE WHEN b.first_sent IS NOT NULL THEN (
-                   SELECT min(m.sent_at) FROM crm_message m
-                    WHERE m.lead_id = b.lead_id AND m.source = 'gmail' AND m.direction = 'inbound'
-                      AND m.sent_at > b.first_sent) END AS email_reply_at,
-               h.received_at AS hard_at, h.reason AS hard_reason
-          FROM base b
-          LEFT JOIN LATERAL (
-              SELECT n.received_at, n.reason FROM {_NOTICE} n
-               WHERE n.campaign_id = b.campaign_id AND n.lead_id = b.lead_id AND n.kind = 'hard'
-               ORDER BY n.received_at, n.id LIMIT 1
-          ) h ON b.first_sent IS NOT NULL
+          LEFT JOIN gmail g ON g.enrollment_id = d.enrollment_id
+          LEFT JOIN linkedin_replies lr ON lr.deal_id = d.id
+          LEFT JOIN email_replies er ON er.deal_id = d.id
+          LEFT JOIN hard h ON h.campaign_id = d.campaign_id AND h.lead_id = d.lead_id
+         WHERE d.invited_at IS NOT NULL OR lk.lookup_at IS NOT NULL OR g.first_created IS NOT NULL
+            OR (d.enrollment_id IS NULL AND lk.followup_at IS NOT NULL)
     )
     SELECT id, campaign_id, icp, invited_at, connected_at, has_email, tried, email_start, first_sent,
            linkedin_reply_at, email_reply_at, hard_at, hard_reason
