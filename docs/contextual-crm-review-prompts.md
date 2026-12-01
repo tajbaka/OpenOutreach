@@ -14,6 +14,11 @@ checkpoints, including during paced full-thread reads. Use
 `crm.review_receipt.complete_with_holds` to build the terminal receipt after
 all current completion checks pass. Use the helpers from the receiving
 checkout on every run.
+Use `crm.review_readback.verify_native_readback` for native preflight and both
+post-write comparisons, with the scoped `ValueEdit` plan described in
+`docs/review-completion-policy.md`. Do not regenerate the old raw native equality
+check or globally discard link formatting. A submitted write with an unexplained
+mismatch remains blocked and requires read-only reconciliation, never replay.
 
 Read the canonical skills directly from this checkout before these reviews:
 `skills/openoutreach-google-sheets/SKILL.md`, `skills/gmail-read/SKILL.md`,

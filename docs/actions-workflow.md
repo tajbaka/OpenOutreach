@@ -485,6 +485,10 @@ cell notes outside the managed priority block, row heights and hidden fields.
 Keep status and date basis explicit so future work is not mistaken for something
 to send today.
 Read back every changed range and verify that LinkedIn Pending is unchanged.
+Use `crm.review_readback.verify_native_readback` for the complete native snapshot
+comparisons as specified in `docs/review-completion-policy.md`. Literal empty
+cells and explicitly planned literal-link replacements have narrow API
+representation rules; unrelated native differences still block the run.
 
 Save private source/decision/readback receipts in a new run directory under
 `artifacts/followups/YYYY-MM-DD/<run-id>/` (Git-ignored), without overwriting prior

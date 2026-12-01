@@ -50,6 +50,71 @@ unread available required material, unprocessed actionable work, unsafe concurre
 edits, failed sheet verification, or an uncertain write. A missing historical
 recording with a recorded hold is distinct from skipping an available transcript.
 
+## Native readback of planned value edits
+
+Use `crm.review_readback.verify_native_readback` in the same-run runner for the
+preflight comparison and both post-write comparisons. Build the expected six-tab
+snapshot independently from the approved requests, including native row moves,
+deletions and authorized height changes. Never build it from observed readback.
+The helper preserves native fields and excludes only CellData's derived
+`formattedValue`, `effectiveValue`, `effectiveFormat` and `hyperlink` fields.
+
+Before submission, save a `ValueEdit` for each planned value write, with the
+original cell preimage and the exact new `userEnteredValue`. Resolve final
+zero-based sheet/row/column coordinates by stable row identity after all planned
+moves/deletions; coalesce repeated writes to the same surviving cell. Do not
+include absorbed/deleted rows. The helper checks that these coordinates and
+values match the expected snapshot. Identity and item-conservation checks remain
+mandatory and separate; this helper does not establish write authorization.
+
+The only allowed representation changes are:
+
+- An explicitly written `{"stringValue": ""}` may be absent in readback.
+  Zero, false, whitespace and formulas returning empty remain distinct.
+- Set `replace_literal_link=True` only when the reviewed value edit intentionally
+  replaces a whole-cell literal URL with another literal URL or a multiline list
+  of URLs. Inspect its preimage and preserve the old evidence in the private
+  plan. If the old displayed URL and target disagree, independently verify the
+  intended replacement before opting in; do not guess which old value is right.
+  The helper requires unchanged non-link formatting and derives the new link
+  target from the planned literal text. A single URL must link exactly to itself;
+  a multiline list must lose the old whole-cell target. Custom display labels,
+  formulas and rich-text runs cannot use this normalization. Every untouched
+  link remains exact. A different, missing or stale single-URL target blocks.
+
+For example, inside the existing publisher lock, after source preflight:
+
+```python
+from crm.review_readback import ValueEdit, verify_native_readback
+
+# final_value_edits was saved with the reviewed plan before submission.
+# Each entry has sheet_id, row_index, column_index, before, value and optional
+# replace_literal_link. Coordinates follow stable identities, not old positions.
+edits = [ValueEdit(**entry) for entry in final_value_edits]
+verify_native_readback(before_native, live_preflight)  # No normalization here.
+# Submit the approved requests once, using the existing submission ledger.
+normalizations = verify_native_readback(expected_native, first_readback, value_edits=edits)
+verify_native_readback(expected_native, final_readback, value_edits=edits)
+# Save normalizations as aggregate counts in the private verification evidence.
+```
+
+No exception permits ignoring other values, IDs, notes, validation, formatting,
+row properties or workbook structure. Do not replace the expected link with an
+arbitrary observed target. The helper returns counts, not `passed` or completion
+flags. Keep source, lock, protected-data, stage-sort, height, duplicate and item
+conservation checks. An unexplained mismatch after submission remains blocked:
+preserve the failed receipt and reconcile by fresh locked reads without replay.
+
+Recurrence investigation (2026-12-01): the November receipt-builder fix was
+deployed and five subsequent scheduled receipts completed with holds. The next
+manual review, after the company-row runbook change, blocked on two omitted
+empty strings and three value-driven link changes. A later read-only
+reconciliation passed without another write. The one-run reconciliation did not
+install a shared comparator; this helper and its mandatory runner instructions
+address that separate failure mechanism. Tests and saved-artifact replay do not
+prove future adoption: verify the next scheduled runner uses the helper and
+produces a fresh locked six-tab receipt with all current-work checks passed.
+
 ## Scheduled receipt lifecycle
 
 Save the new run's receipt at launch and throughout source review. Use
