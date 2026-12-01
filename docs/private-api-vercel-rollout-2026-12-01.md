@@ -1,0 +1,105 @@
+# Vercel gateway cutover: 2026-12-01
+
+Both production integrations now use the Mac HTTPS gateway. This is a verified
+Vercel cutover, not a PostgreSQL network lockdown or a sender rollout.
+
+| Consumer | Live URL | Production deployment | Source |
+| --- | --- | --- | --- |
+| OpenOutreach Slack relay | https://openoutreach.vercel.app | `dpl_3Y86CpcbnA73JfpsCM2qnSXkRhNp` | `9327947f867966f5479e602c16dd8c3225317a77` |
+| Status Checker | https://boundera-status.vercel.app | `dpl_DZZ4UoBNoa6ytR6iX7pDLaX2a3QH` | `8a19e7c2550354707d04447b4475c6d8e5600009` |
+
+The origin is `https://macbook-pro-2.tail4c108a.ts.net`. Its authenticated health
+response reports `9327947f867966f5479e602c16dd8c3225317a77+sequence-fix.1`, with
+restricted Slack and Status roles. The operator reported the Mac upgrade and
+37 checks. Windows independently verified the running release and public
+HTTPS checks, but has not obtained the sequence-discovery patch or read the Mac
+verification receipt.
+
+## Configuration and verification
+
+- Imported the two Taildrop files into the ignored Windows `secrets/gateway/`
+  directory, accessible only to the current Windows user and SYSTEM. No database
+  or provider credentials were transferred with these files.
+- Installed separate scoped gateway credentials in each Vercel project, marked
+  sensitive. Preview and production deployments were tested separately before
+  production aliases were promoted. Secrets never appear in this receipt.
+- OpenOutreach's new deployment contains the Slack signing secret and its
+  Slack/health gateway configuration. Removed project settings `DATABASE_URL`,
+  `RB2B_DATABASE_URL`, `RB2B_WEBHOOK_TOKEN`, `SLACK_BOT_TOKEN`, `LLM_API_KEY`,
+  `LLM_API_BASE` and `AI_MODEL`. The bot/model credentials remain on the Mac.
+- Removed only `OPENOUTREACH_DATABASE_URL` from Status Checker. Its own Neon
+  credentials, Slack/Sanity settings, sender filter and other configuration
+  were preserved. A read of `/api/status` succeeded with 18 component rows.
+- Verified the environment names in the actual staged production deployments,
+  not merely the project settings. Verified final production alias IDs and
+  unchanged unrelated environment records after promotion.
+- Public production health checks traversed Vercel, public HTTPS, the Mac
+  process and restricted PostgreSQL roles successfully. Anonymous and
+  wrong-scope requests returned 401. Unsigned Slack returned 401 and the retired
+  webhook returned 410. Origin Social, RB2B and campaign endpoints returned 404.
+- Status Checker's real hosted adapter returned the source heartbeat count,
+  null count and timestamp. Source reads before/after the hosted request account
+  for normal worker updates and JavaScript's millisecond timestamp precision.
+  No monitoring tick, Slack message or real outreach action was triggered.
+- A temporary Vercel preview-testing credential for Status was revoked after
+  testing. Existing deployment protection was retained. The old OpenOutreach
+  deployment URL and `git-main` alias redirect unauthenticated callers to Vercel
+  authentication.
+
+The detailed, credential-free check summaries are in the private Windows
+receipt `secrets/gateway/windows-vercel-verification-2026-12-01.json`; raw API
+responses in that directory may contain secrets and must not be published.
+
+Status validation: 266 tests passed; the TypeScript check passed. The new health
+route's five tests passed again after removing an incompatible route option.
+The local webpack production build and the actual Vercel Turbopack preview and
+production builds passed. OpenOutreach's prior 70 gateway/disposable-PostgreSQL
+checks and 173 Slack regression passes remain the source validation; this
+cutover made no OpenOutreach application-source changes.
+
+## Deployment ownership and rollback
+
+These releases were deployed independently from `codex/private-api-gateway`.
+Neither repository was merged into `main`; sender checkouts, processes and the
+Windows Status agent/responder were not changed. No migration was run.
+OpenOutreach's Vercel `autoAssignCustomDomains` is now false, so a future `main`
+build cannot automatically replace this reviewed production deployment. Keep
+manual promotion until the source/worker rollout is separately reviewed.
+
+Previous deployments were preserved:
+
+- OpenOutreach: `dpl_59aRzEDjyWKZ3PcMHRbtFNYryCrj`.
+- Status: `dpl_2n3jeXxUWh1mgbjCgeCrVgzyaREQ`.
+
+They retain their historical credentials and SQL behavior. Removing project
+settings does not revoke credentials embedded in old deployments. Do not
+blindly promote old OpenOutreach: it also contains the retired RB2B receiver.
+Any rollback must preserve retirement and be reviewed against the current
+database access rules. Do not rotate shared database credentials until every
+consumer is accounted for.
+
+## Remaining work on the database Mac
+
+Vercel no longer requires direct PostgreSQL access. PostgreSQL listening,
+`pg_hba.conf`, host firewall, router forwarding and Tailscale access rules were
+not changed by this rollout. The database is not yet claimed to be restricted
+to approved laptops.
+
+Before narrowing access, verify the actual clients: the two sender computers,
+local Social Studio, local administration and any required maintenance jobs.
+Use localhost for Mac-local consumers and explicitly approved Tailscale devices
+for remote SQL clients; preserve Mac console recovery. Verify permitted reads
+and rejected connections before declaring the restriction complete. Windows SSH
+is neither needed nor authorized. No sender restart, migration, campaign/post
+mutation or real send is part of those connectivity checks.
+
+Windows currently resolves the gateway hostname to its private Tailscale IP,
+where TCP 443 times out. Tests used its public DNS/Funnel addresses with normal
+hostname/certificate verification, changing resolution only inside the test
+process. Vercel's public HTTPS route succeeds. No hosts-file, Windows DNS or
+Tailscale ACL change was made to work around the private HTTPS issue.
+
+No successful signed Slack action was initiated from Windows/Vercel against
+real outreach data. Synthetic source tests and the operator's Mac checks cover
+that behavior; the live tests here deliberately cover transport, authorization
+and reads. Social Studio's separate cloud-approval trust issue remains deferred.

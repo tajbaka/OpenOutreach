@@ -1,8 +1,10 @@
 # Private PostgreSQL with a Vercel HTTP gateway
 
-Status: implementation in development, not a live cutover. The dashboard stays
-local. No sender changes, migrations, campaign creation or database lockdown are
-part of installing this gateway.
+Status: the Windows/Vercel cutover is verified on 2026-12-01; see
+`docs/private-api-vercel-rollout-2026-12-01.md` for production deployments,
+credential removal, checks and remaining restrictions. The dashboard stays
+local. No sender changes, migrations, campaign creation or database lockdown
+were performed.
 
 RB2B was discontinued by the owner on 2026-11-30. This release removes its
 gateway route, credential and database-role setup. The old Vercel
@@ -188,7 +190,7 @@ The origin probe also requires the discarded Social queue route to return 404.
 
 Before database lockdown, account for Social Studio's local direct connection
 and Status Checker's optional heartbeat source. Only Status Checker retains a
-new gateway consumer adapter; live installation/cutover remains unverified.
+new gateway consumer adapter; its Vercel cutover is now verified in the receipt.
 Its own monitoring database is separate on Neon. Demo Studio has no direct
 shared SQL connection. Keep local Mac console recovery throughout.
 

@@ -1,5 +1,11 @@
 # Mac handoff: Slack and optional Status Checker only
 
+Update 2026-12-01: the operator reports the Mac upgrade complete, and Windows
+has now verified and promoted both Vercel integrations. Do not repeat the
+installation or recreate credentials. See `docs/private-api-vercel-rollout-2026-12-01.md`
+for the live deployment IDs, checks and remaining database-network work. The
+installation steps below remain reference material for a fresh host only.
+
 Use the latest reviewed commit on `codex/private-api-gateway` in a separate
 release directory. Read `docs/private-api-gateway.md`. This supersedes the
 Slack-only a52381b handoff and the discarded three-consumer 50d35d8 handoff.
