@@ -8,7 +8,6 @@
   var SENDERS = ["all", "Arian", "Eddy", "Athena", "Leili"];
   var STATUSES = ["all", "active", "disabled", "finished"];
   var DEFAULTS = { range: "30d", sender: "all", campaign: "", status: "all", icp: "" };
-  var RANGE_WORDS = { "7d": "previous 7 days", "30d": "previous 30 days", "90d": "previous 90 days", month: "same days before this month" };
   var STATUS_WORDS = { active: "Active", disabled: "Disabled", finished: "Finished" };
   var REASONS = {
     no_such_mailbox: "No such mailbox", policy_block: "Blocked by the recipient's server",
@@ -25,13 +24,16 @@
   };
   var DIMENSIONS = { icp: "ICP", step: "Sequence step", variant: "Copy variant", sender: "Sender" };
   var BREAKDOWN_ROWS = 12;
+  var SMALL_GROUP = 5;
+  var ICP_KEY = /^[a-z0-9][a-z0-9._:-]{0,159}$/i;
 
   var state = {
     filters: readHash(),
     data: null,
     request: 0,
     breakdown: { dim: "icp", metric: "acceptance_rate" },
-    sort: { key: "invited", dir: -1 }
+    sort: { key: "invited", dir: -1 },
+    hidden: {}
   };
   var cards = {};
 
@@ -97,7 +99,7 @@
     if (SENDERS.indexOf(f.sender) < 0) { f.sender = DEFAULTS.sender; }
     if (STATUSES.indexOf(f.status) < 0) { f.status = DEFAULTS.status; }
     if (!/^[0-9]{1,9}$/.test(f.campaign)) { f.campaign = ""; }
-    if (f.icp.length > 160) { f.icp = ""; }
+    if (f.icp && !ICP_KEY.test(f.icp)) { f.icp = ""; }
     return f;
   }
 
@@ -120,14 +122,28 @@
     $("f-range").value = state.filters.range;
     $("f-sender").value = state.filters.sender;
     $("f-status").value = state.filters.status;
-    ensureOption($("f-campaign"), state.filters.campaign, "Campaign " + state.filters.campaign);
-    ensureOption($("f-icp"), state.filters.icp, state.filters.icp);
+    selectIfListed($("f-campaign"), state.filters.campaign);
+    selectIfListed($("f-icp"), state.filters.icp);
   }
 
-  function ensureOption(select, value, text) {
-    var found = Array.prototype.some.call(select.options, function (o) { return o.value === value; });
-    if (!found) { select.appendChild(new Option(text, value)); }
-    select.value = value;
+  function selectIfListed(select, value) {
+    var listed = Array.prototype.some.call(select.options, function (o) { return o.value === value; });
+    select.value = listed ? value : "";
+  }
+
+  // a selected campaign or ICP that the new sender/status no longer offers is cleared
+  function dropStaleFilters(filters) {
+    var stale = false;
+    if (state.filters.campaign && !filters.campaign_options.some(function (o) { return String(o.id) === state.filters.campaign; })) {
+      // the ICP options of this response were narrowed by the stale campaign: judge the ICP on the next one
+      state.filters.campaign = "";
+      stale = true;
+    } else if (state.filters.icp && filters.icp_options.indexOf(state.filters.icp) < 0) {
+      state.filters.icp = "";
+      stale = true;
+    }
+    if (stale) { writeHash(); }
+    return stale;
   }
 
   function fillOptions(filters) {
@@ -253,7 +269,7 @@
       detail: function (f) { return whole.format(f.linkedin.accepted) + " of " + whole.format(f.linkedin.invited) + " invited"; } },
     { key: "linkedin_reply_rate", label: "LinkedIn reply rate", kind: "rate", series: "linkedin_replies", spark: "LinkedIn replies", up: "good",
       detail: function (f) { return whole.format(f.linkedin.replied) + " of " + whole.format(f.linkedin.accepted) + " accepted"; } },
-    { key: "people_emailed", label: "People emailed", kind: "count", series: "emails_sent", spark: "emails sent", up: "good",
+    { key: "people_emailed", label: "People emailed", kind: "count", series: "people_emailed", spark: "people emailed for the first time", up: "good",
       detail: function (f) { return "of " + whole.format(f.email.reached) + " who reached email"; } },
     { key: "hard_bounce_rate", label: "Hard bounce rate", kind: "rate", series: "hard_bounces", spark: "hard bounces", up: "bad",
       detail: function (f) { return whole.format(f.email.hard_bounced) + " of " + whole.format(f.email.emailed) + " emailed"; } },
@@ -261,14 +277,13 @@
       detail: function (f) { return whole.format(f.email.replied) + " of " + whole.format(f.email.emailed) + " emailed"; } }
   ];
 
-  function delta(tile, current, previous, range) {
+  function delta(tile, current, previous) {
     var node = el("div", null, "delta");
     if (previous === null) { node.className += " flat"; return node; }
-    var vs = "";
     var change, text;
     if (tile.kind === "rate") {
       if (current[tile.key] === null || previous[tile.key] === null) {
-        node.textContent = "–" + vs;
+        node.textContent = "–";
         node.className += " flat";
         return node;
       }
@@ -280,19 +295,28 @@
       if (before === 0) { text = change === 0 ? "" : whole.format(Math.abs(change)) + " new"; }
       else { text = Math.round(Math.abs(change) / before * 100) + "%"; }
     }
-    if (change === 0) { node.textContent = "No change" + vs; node.className += " flat"; return node; }
+    if (change === 0) { node.textContent = "No change"; node.className += " flat"; return node; }
     var up = change > 0;
     var good = (tile.up === "good") === up;
-    node.textContent = (up ? "▲ +" : "▼ −") + text + vs;
+    node.textContent = (up ? "▲ +" : "▼ −") + text;
     node.className += good ? " good" : " bad";
-    node.setAttribute("aria-label", (up ? "Up " : "Down ") + text + " against the " + label(RANGE_WORDS, range) + (good ? ", an improvement" : ", a worsening"));
+    node.setAttribute("aria-label", (up ? "Up " : "Down ") + text + " against the previous period" + (good ? ", an improvement" : ", a worsening"));
     return node;
   }
 
+  function sparkSummary(values, bucket, noun) {
+    var unit = bucket === "week" ? "Weekly " : "Daily ";
+    if (!values.length) { return unit + noun + ": no data"; }
+    return unit + noun + ": first " + whole.format(values[0]) + ", last " + whole.format(values[values.length - 1]) +
+      ", highest " + whole.format(Math.max.apply(null, values));
+  }
+
   function sparkline(values, buckets, bucket, noun, w) {
-    var h = 34, pad = 4;
-    var box = svg("svg", { viewBox: "0 0 " + w + " " + h, class: "spark", role: "img",
-      "aria-label": (bucket === "week" ? "Weekly " : "Daily ") + noun });
+    var h = 34, pad = 4, summary = sparkSummary(values, bucket, noun);
+    var box = svg("svg", { viewBox: "0 0 " + w + " " + h, class: "spark", role: "img", "aria-label": summary });
+    var title = svg("title");
+    title.textContent = summary;
+    box.appendChild(title);
     if (!values.some(function (v) { return v > 0; })) { return box; }
     var max = Math.max.apply(null, values.concat([1]));
     var step = values.length > 1 ? (w - 2 * pad) / (values.length - 1) : 0;
@@ -315,20 +339,29 @@
     return box;
   }
 
+  function kpiTable(data) {
+    var s = data.series;
+    return dataTable([data.filters.bucket === "week" ? "Week of" : "Day"].concat(TILES.map(function (t) { return t.spark.charAt(0).toUpperCase() + t.spark.slice(1); })),
+      s.buckets.map(function (b, i) { return [b].concat(TILES.map(function (t) { return whole.format(s[t.series][i]); })); }),
+      [false].concat(TILES.map(function () { return true; })));
+  }
+
   function renderKpis(data) {
     var box = cards.kpis;
     clear(box);
     var k = data.kpis, f = data.funnels;
     cards.kpiCaption.textContent = k.previous
-      ? "Arrows compare with the " + label(RANGE_WORDS, data.filters.range) + "."
+      ? "Arrows compare with the previous period of the same length."
       : "All time: no earlier period to compare with.";
+    cards.kpiTable.builder = function () { return kpiTable(data); };
+    cards.kpiTable.paint();
     TILES.forEach(function (t) {
       var tile = el("div", null, "tile");
       tile.appendChild(el("div", t.label, "tile-label"));
       var value = k.current[t.key];
       tile.appendChild(el("div", t.kind === "rate" ? pct(value) : big(value), "tile-value"));
       tile.appendChild(el("div", t.detail ? t.detail(f) : "", "tile-detail"));
-      tile.appendChild(delta(t, k.current, k.previous, data.filters.range));
+      tile.appendChild(delta(t, k.current, k.previous));
       var holder = el("div", null, "spark-box");
       tile.appendChild(holder);
       box.appendChild(tile);
@@ -426,20 +459,44 @@
     return 40 * mag;
   }
 
-  function lineChart(view, series, buckets, bucket, emptyText) {
+  function lineChart(view, key, series, buckets, bucket, emptyText) {
     var total = series.reduce(function (sum, s) { return sum + s.values.reduce(function (a, b) { return a + b; }, 0); }, 0);
     if (!buckets.length || !total) { view.appendChild(empty(emptyText)); return; }
+    var hidden = state.hidden[key] = state.hidden[key] || {};
     var legend = el("div", null, "legend");
-    series.forEach(function (s) {
-      var item = el("span", null, "legend-item"), key = el("span", null, "key-line");
-      key.style.background = "var(" + s.color + ")";
-      append(item, [key, el("span", s.label)]);
-      legend.appendChild(item);
-    });
+    legend.setAttribute("role", "group");
+    legend.setAttribute("aria-label", "Show or hide a line");
     var holder = el("div", null, "chart");
+    var buttons = series.map(function (s) {
+      var item = el("button", null, "legend-item"), swatch = el("span", null, "key-line");
+      item.type = "button";
+      swatch.style.background = "var(" + s.color + ")";
+      append(item, [swatch, el("span", s.label)]);
+      item.addEventListener("click", function () {
+        var visible = series.filter(function (x) { return !hidden[x.label]; }).length;
+        if (!hidden[s.label] && visible === 1) { return; }  // at least one line stays
+        hidden[s.label] = !hidden[s.label];
+        paint();
+      });
+      legend.appendChild(item);
+      return item;
+    });
     append(view, [legend, holder]);
 
-    var width = Math.max(260, holder.clientWidth || view.clientWidth || 600);
+    function paint() {
+      series.forEach(function (s, i) {
+        buttons[i].setAttribute("aria-pressed", String(!hidden[s.label]));
+        buttons[i].title = hidden[s.label] ? "Show " + s.label : "Hide " + s.label;
+      });
+      clear(holder);
+      hideTip();
+      drawLines(holder, series.filter(function (s) { return !hidden[s.label]; }), buckets, bucket);
+    }
+    paint();
+  }
+
+  function drawLines(holder, series, buckets, bucket) {
+    var width = Math.max(260, holder.clientWidth || 600);
     var height = 230, plotTop = 10, axisBand = 26;
     var endRoom = width >= 460 ? 96 : 12;
     var left = 40, right = width - endRoom, bottom = height - axisBand;
@@ -556,8 +613,8 @@
     var unit = b === "week" ? "Per week" : "Per day", timing = b === "week" ? "in the week" : "on the day";
     cards.outreach.desc.textContent = unit + ": invitations sent, invitations accepted and emails sent, counted " + timing + " they happened.";
     cards.responses.desc.textContent = unit + ": people who first replied on LinkedIn or by email, and people whose email hard-bounced.";
-    setCard(cards.outreach, function (v) { lineChart(v, outreach, s.buckets, b, "No outreach in this period."); }, seriesTable(outreach, s.buckets, b));
-    setCard(cards.responses, function (v) { lineChart(v, responses, s.buckets, b, "No replies or bounces in this period."); }, seriesTable(responses, s.buckets, b));
+    setCard(cards.outreach, function (v) { lineChart(v, "outreach", outreach, s.buckets, b, "No outreach in this period."); }, seriesTable(outreach, s.buckets, b));
+    setCard(cards.responses, function (v) { lineChart(v, "responses", responses, s.buckets, b, "No replies or bounces in this period."); }, seriesTable(responses, s.buckets, b));
   }
 
   // ---- ranked bars ----------------------------------------------------------------------
@@ -589,31 +646,50 @@
     return stepName(r) + " · " + r.variant;
   }
 
+  function byRate(a, b) {
+    if (a.rate === null) { return b.rate === null ? b.n - a.n : 1; }
+    if (b.rate === null) { return -1; }
+    return b.rate - a.rate || b.n - a.n;
+  }
+
   function breakdownRows(data) {
     var dim = state.breakdown.dim, metric = state.breakdown.metric;
     return data.breakdowns[dim].filter(function (r) { return r.metrics[metric] !== null; }).map(function (r) {
       var m = r.metrics[metric];
       return { name: breakdownName(dim, r), rate: m.rate, count: m.count, n: m.n };
-    }).sort(function (a, b) {
-      if (a.rate === null) { return b.rate === null ? b.n - a.n : 1; }
-      if (b.rate === null) { return -1; }
-      return b.rate - a.rate || b.n - a.n;
-    });
+    }).sort(byRate);
+  }
+
+  // groups with fewer than SMALL_GROUP people behind the rate become one "Other" row at the bottom
+  function foldSmall(rows) {
+    var big = rows.filter(function (r) { return r.n >= SMALL_GROUP; });
+    var small = rows.filter(function (r) { return r.n < SMALL_GROUP; });
+    if (!small.length) { return { big: big, other: null }; }
+    var count = small.reduce(function (a, r) { return a + r.count; }, 0), n = small.reduce(function (a, r) { return a + r.n; }, 0);
+    return {
+      big: big,
+      other: { name: "Other (" + plural(small.length, "small group", "small groups") + ")", count: count, n: n,
+        rate: n ? Math.round(count / n * 1000) / 10 : null }
+    };
   }
 
   function renderBreakdown(data) {
     var card = cards.breakdown, dim = state.breakdown.dim, metric = state.breakdown.metric;
     var rows = breakdownRows(data);
-    var unbound = data.campaigns.filter(function (c) { return !c.version_bound; }).length;
+    var folded = foldSmall(rows);
+    var unbound = data.excluded_unbound;
     var note = (dim === "step" || dim === "variant") && unbound
       ? "Steps and copy variants exist only for version-bound campaigns; " + plural(unbound, "older campaign", "older campaigns") + " in this view are not included."
       : "";
-    if (rows.length > BREAKDOWN_ROWS) {
-      note = (note ? note + " " : "") + "Showing the top " + BREAKDOWN_ROWS + " of " + rows.length + "; the table lists all.";
+    if (folded.big.length > BREAKDOWN_ROWS) {
+      note = (note ? note + " " : "") + "Showing the top " + BREAKDOWN_ROWS + " of " + folded.big.length +
+        " groups with at least " + SMALL_GROUP + " people; the table lists every group.";
+    } else if (folded.other) {
+      note = (note ? note + " " : "") + "Groups with fewer than " + SMALL_GROUP + " people are combined in Other; the table lists every group.";
     }
     setCard(card, function (v) {
       if (!rows.length) { v.appendChild(empty("No people in this period for " + METRICS[metric].toLowerCase() + ".")); return; }
-      var shown = rows.slice(0, BREAKDOWN_ROWS);
+      var shown = folded.big.slice(0, BREAKDOWN_ROWS).concat(folded.other ? [folded.other] : []);
       var max = Math.max.apply(null, shown.map(function (r) { return r.rate || 0; }));
       rankedBars(v, shown.map(function (r) {
         return {
@@ -744,7 +820,7 @@
         rows.map(function (r) {
           return [r.recipient, r.name, r.company, label(KINDS, r.kind), reasonText(r),
             r.step === null || r.step === undefined ? "–" : r.step + 1,
-            String(r.received_at).slice(0, 10),
+            r.received_day,
             r.matched_by ? label(MATCHES, r.matched_by) : "",
             r.emails_after_bounce, r.later_step_queued ? "yes" : "no"];
         }),
@@ -759,10 +835,29 @@
     var board = $("board");
     var section = el("section", null, "span-2");
     section.setAttribute("aria-label", "Headline numbers");
-    var caption = el("p", null, "kpi-caption"), kpis = el("div", null, "kpis");
+    var head = el("div", null, "kpi-head"), caption = el("p", null, "kpi-caption"), kpis = el("div", null, "kpis");
+    var toggle = el("button", "Show lines as table", "toggle"), tableBox = el("div", null, "table-wrap kpi-table");
+    toggle.type = "button";
+    toggle.setAttribute("aria-pressed", "false");
+    tableBox.hidden = true;
+    var kpiTableState = {
+      showing: false, builder: null,
+      paint: function () {
+        tableBox.hidden = !kpiTableState.showing;
+        clear(tableBox);
+        if (kpiTableState.showing && kpiTableState.builder) { tableBox.appendChild(kpiTableState.builder()); }
+      }
+    };
+    toggle.addEventListener("click", function () {
+      kpiTableState.showing = !kpiTableState.showing;
+      toggle.setAttribute("aria-pressed", String(kpiTableState.showing));
+      toggle.textContent = kpiTableState.showing ? "Hide table" : "Show lines as table";
+      kpiTableState.paint();
+    });
     cards.kpis = kpis;
     cards.kpiCaption = caption;
-    board.appendChild(append(section, [caption, kpis]));
+    cards.kpiTable = kpiTableState;
+    board.appendChild(append(section, [append(head, [caption, toggle]), kpis, tableBox]));
     var specs = [
       ["linkedin", "LinkedIn funnel", "People invited in this period, followed to acceptance and reply."],
       ["email", "Email funnel", "People who reached the email stage in this period, followed to a reply."],
@@ -814,10 +909,12 @@
     }
   }
 
+  function status(text) { $("status").textContent = text; }
+
   function render(data) {
     state.data = data;
+    state.hidden = {};
     $("board").hidden = false;
-    fillOptions(data.filters);
     renderScans(data.mailboxes);
     renderNotices(data);
     renderKpis(data);
@@ -843,29 +940,37 @@
       });
   }
 
+  var FAILED = "The dashboard could not load its data. Try again in a minute.";
+
+  // Until a load succeeds the board stays dimmed, so numbers for other filters never look current.
   function load() {
     var id = ++state.request;
     var board = $("board");
     board.classList.add("is-loading");
     board.setAttribute("aria-busy", "true");
+    status("Loading…");
     var params = new URLSearchParams({ view: "board" });
     Object.keys(DEFAULTS).forEach(function (k) { params.set(k, state.filters[k]); });
+    function failed(text, isError) {
+      if (id !== state.request) { return; }
+      message(text, isError);
+      status(text);
+      board.setAttribute("aria-busy", "false");
+    }
     return getJson(params.toString()).then(function (res) {
       if (id !== state.request) { return; }
-      if (res.status !== 200) { message("The dashboard could not load its data. Try again in a minute.", true); return; }
+      if (res.status !== 200) { failed(FAILED, true); return; }
       if (!res.body.setup) {
-        message("The dashboard is not set up yet. The bounce tables have not been created in the database.");
+        failed("The dashboard is not set up yet. The bounce tables have not been created in the database.", false);
         return;
       }
+      fillOptions(res.body.filters);
+      if (dropStaleFilters(res.body.filters)) { syncControls(); load(); return; }
       render(res.body);
-    }).catch(function () {
-      if (id === state.request) { message("The dashboard could not load its data. Try again in a minute.", true); }
-    }).then(function () {
-      if (id === state.request) {
-        board.classList.remove("is-loading");
-        board.setAttribute("aria-busy", "false");
-      }
-    });
+      board.classList.remove("is-loading");
+      board.setAttribute("aria-busy", "false");
+      status("Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+    }).catch(function () { failed(FAILED, true); });
   }
 
   function describe(r) {
@@ -913,6 +1018,5 @@
   buildBoard();
   syncControls();
   writeHash();
-  message("Loading…");
   load();
 })();

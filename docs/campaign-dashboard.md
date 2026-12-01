@@ -39,33 +39,33 @@ A board in the style of a PostHog dashboard. One filter row at the top scopes ev
 | Sender | All, Arian, Eddy, Athena, Leili | All |
 | Campaign | All campaigns, or one (the list shows name, sender and status, narrowed by the sender and status filters) | All |
 | Status | All, Active, Disabled, Finished | All |
-| ICP | All, or one audience key used by the filtered campaigns | All |
+| ICP | All, or one audience key used by the filtered campaigns (the 30 with the most people, plus the selected one) | All |
 
-The filters live in the address bar after `#` (for example `#range=30d&sender=Arian&campaign=50`), so a reload or a bookmark keeps them and they never reach the server log. They hold only ids, keys and fixed words. Days are Toronto days. The header shows when each mailbox was last refreshed and the Refresh button.
+The filters live in the address bar after `#` (for example `#range=30d&sender=Arian&campaign=50`), so a reload or a bookmark keeps them and they never reach the server log. They hold only ids, keys and fixed words; an ICP value must look like an audience key (letters, digits, `.`, `_`, `:` and `-`). When a new sender or status no longer offers the selected campaign (or ICP), that filter is cleared. Days are Toronto days. The header shows when each mailbox was last refreshed and the Refresh button.
 
 ### How the date range applies
 
-- **Funnels and rates follow a group of people (a cohort).** LinkedIn: people whose invitation was sent in the range, followed to acceptance and reply whenever those happened. Email: people who reached the email stage in the range (the earliest of their first address-lookup task and their first Gmail delivery being created), followed through lookup, sending, bounce and reply whenever those happened. An invitation sent before the range is not in the funnel even if it was accepted inside it.
+- **Funnels and rates follow a group of people (a cohort).** LinkedIn: people whose invitation was sent in the range, followed to acceptance and reply whenever those happened. Email: people who reached the email stage in the range (the earliest of their first address-lookup task and their first Gmail delivery being created; for a person with no fixed message version, also their first Gmail follow-up task), followed through lookup, sending, bounce and reply whenever those happened. An invitation sent before the range is not in the funnel even if it was accepted inside it.
 - **Charts over time count events on the day they happened**: invites sent, acceptances, emails sent, hard bounces, LinkedIn replies, email replies. Up to 90 days (and This month) they are daily; All time is weekly, weeks starting on Monday.
-- **Each headline number is compared with the previous period of the same length** (the same span of time just before the range starts). A rate's change is in percentage points. All time has no comparison.
-- The campaign table, the breakdowns, the bounce reasons and the bounced-address list follow the same cohorts as the funnels.
-- Older campaigns without a fixed message version cannot tie their email sending, bounces and replies to one campaign. Their people count in the LinkedIn numbers and in "reached the email stage / address found / not found / no answer", and are left out of every later email step. The page says how many campaigns that leaves out whenever the filtered set has any.
+- **Each headline number is compared with the previous period of the same length** (the same span of elapsed time just before the range starts, also across a clock change). The previous period's people are followed only until the current range starts, so both periods get the same time to accept, reply or bounce. A rate's change is in percentage points. All time has no comparison.
+- The campaign table, the breakdowns and the bounce reasons follow the same cohorts as the funnels. The bounced-address list is a list to act on: people whose first bounce notice linked to a campaign arrived in the range.
+- Older campaigns without a fixed message version cannot tie their email sending, bounces and replies to one campaign. Their people count in the LinkedIn numbers and in "reached the email stage / address found / not found / no answer", and are left out of every later email step. The page says how many such campaigns have people in the range whenever there are any.
 
 The page carries a short "How these numbers work" note with the same rules.
 
 ### Cards, top to bottom
 
-1. **Headline numbers**: Invites sent, Acceptance rate, LinkedIn reply rate, People emailed, Hard bounce rate, Email reply rate. Each tile shows the value, the people behind a rate, the change against the previous period (an arrow and a sign, green when better and red when worse; a rise in hard bounces is worse) and a small line of the matching daily events.
+1. **Headline numbers**: Invites sent, Acceptance rate, LinkedIn reply rate, People emailed, Hard bounce rate, Email reply rate. Each tile shows the value, the people behind a rate, the change against the previous period (an arrow and a sign, green when better and red when worse; a rise in hard bounces is worse) and a small line of the matching daily events (for People emailed, people emailed for the first time that day). A "Show lines as table" switch lists every line's values.
 2. **LinkedIn funnel**: Invited, Accepted, Replied, each with its count and its share of the first step, and between steps the share converted and the number who dropped off.
 3. **Email funnel**: Reached email stage, Address found (inferred), Emailed, Delivered (emailed minus hard-bounced), Replied, with the same figures. Under "Address found" it says how many without an address were not found and how many have no answer yet.
-4. **Outreach over time**: invites sent, acceptances and emails sent.
+4. **Outreach over time**: invites sent, acceptances and emails sent (every email, not people).
 5. **Responses over time**: LinkedIn replies, email replies and hard bounces (people, on the day of their first reply or first hard bounce). It is a separate chart because its numbers are much smaller.
 6. **Campaigns compared**: one row per campaign with people in the range: campaign, sender, status, invited, acceptance rate, LinkedIn reply rate, emailed, hard bounce rate, email reply rate, with a small bar for each rate. Click a column to sort (invited, highest first, by default); click a campaign to filter the whole board to it.
-7. **Breakdown**: pick ICP, sequence step, copy variant or sender, and a rate; the groups are ranked as bars, each labelled with the rate and the number of people behind it. Steps and variants exist only for version-bound campaigns. By step and variant, the acceptance rate is for LinkedIn invites (accepted / sent), the LinkedIn reply rate is replies credited to that LinkedIn step over accepted people who got it, and the email rates are over people sent that email; a reply is credited to the last step of its channel sent before it, and a hard bounce to the email its notice is linked to.
+7. **Breakdown**: pick ICP, sequence step, copy variant or sender, and a rate; the groups are ranked as bars (ties by the number of people), each labelled with the rate and the number of people behind it. Groups with fewer than 5 people behind the rate are combined into one "Other (N small groups)" row at the bottom, with its own rate from the summed counts; the table view lists every group. Steps and variants exist only for version-bound campaigns. By step and variant, the acceptance rate is for LinkedIn invites (accepted / sent), the LinkedIn reply rate is replies credited to that LinkedIn step over accepted people who got it, and the email rates are over people sent that email; a reply is credited to the last step of its channel sent before it, and a hard bounce to the email its notice is linked to.
 8. **Bounce reasons**: hard-bounced people by reason (no such mailbox, blocked by the recipient's server, mail loop, mailbox full, server unreachable, other).
-9. **Bounced addresses**: one row per bounced person (address, name, company, bounced or delayed, reason with code, step, received, how it was matched, emails sent after the bounce, whether a later email is still queued), newest first, at most 200 with a count of the rest.
+9. **Bounced addresses**: one row per person whose first bounce notice arrived in the range (address, name, company, bounced or delayed, reason with code, step, received, how it was matched, emails sent after the bounce, whether a later email is still queued), newest first, at most 200 with a count of the rest.
 
-Every chart shows its values on hover or keyboard focus and has a "Show as table" switch. An empty card says so in one line. While new data loads, the previous numbers stay on screen, dimmed. The page follows the computer's light or dark setting.
+Every chart shows its values on hover or keyboard focus and has a "Show as table" switch. In the two line charts, clicking a legend entry hides or shows that line and the scale adjusts; one line always stays. An empty card says so in one line. While new data loads, the previous numbers stay on screen, dimmed; if the load fails they stay dimmed under a notice until a later load succeeds. A status line next to the filters says when the board last updated. The page follows the computer's light or dark setting.
 
 ### Measures
 
@@ -112,6 +112,7 @@ A notice that matches nobody stays stored with no links.
 - Unbound campaigns (no immutable message version) have no per-delivery records, so they show the LinkedIn funnel and the address lookup but no email sent, bounce or reply numbers, no audience (ICP) and no steps or variants.
 - A notice matched by address only (rules 3 and 4) can attribute to the wrong campaign when one address was emailed from several. Rule 4 links the person but no campaign.
 - At most 400 new messages are read per mailbox per scan; large backlogs need several Refresh presses.
+- The board's per-person query looks at every person with an invitation or an email stage in the filtered campaigns, whatever the date range, so its cost grows with all-time volume rather than with the range. Against the real database the 30-day board loaded in 2.4 seconds (2026-12-01).
 - A notice larger than 1 MB is parsed from its first 1 MB only.
 - Notices Gmail does not label as delivery failures, or that look nothing like a delivery report, are not found.
 - Replies are detected from stored messages, so a reply the sync has not stored yet is not counted.

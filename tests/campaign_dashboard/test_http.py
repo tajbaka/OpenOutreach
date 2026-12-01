@@ -181,6 +181,8 @@ def test_empty_filters_use_defaults(rec, ready):
         "view=board&campaign=1234567890",
         "view=board&icp=" + "x" * 161,
         "view=board&icp=a%0Ab",
+        "view=board&icp=a%20b",
+        "view=board&icp=%2Fx",
     ],
 )
 def test_bad_filter_values_are_rejected(rec, ready, query):

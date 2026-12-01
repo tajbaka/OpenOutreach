@@ -45,20 +45,22 @@
     </select></label>
   <label class="filter filter-wide"><span>ICP</span>
     <select id="f-icp"><option value="">All</option></select></label>
+  <span id="status" class="status" role="status" aria-live="polite"></span>
 </nav>
 <div id="notices" class="notices"></div>
 <details class="how">
   <summary>How these numbers work</summary>
   <ul>
     <li>Every number counts people, not messages or bounce notices. A person in two campaigns counts once in each.</li>
-    <li>Funnels, rates, the campaign table, the breakdowns and the bounce lists follow a group of people. LinkedIn: people whose invitation was sent in the date range, followed to acceptance and reply whenever those happened. Email: people who reached the email stage in the range (their first address lookup or first planned email), followed through lookup, sending, bounce and reply whenever those happened.</li>
-    <li>The charts over time count events on the day they happened (Toronto time), or by week for All time.</li>
-    <li>Each headline number is compared with the previous period of the same length. A rate's change is in percentage points.</li>
+    <li>Funnels, rates, the campaign table, the breakdowns and the bounce reasons follow a group of people. LinkedIn: people whose invitation was sent in the date range, followed to acceptance and reply whenever those happened. Email: people who reached the email stage in the range (their first address lookup or first planned email), followed through lookup, sending, bounce and reply whenever those happened.</li>
+    <li>The charts over time count events on the day they happened (Toronto time), or by week for All time. The bounced-address list shows people whose first bounce notice arrived in the range.</li>
+    <li>Each headline number is compared with the previous period of the same length. That earlier group is followed only up to the start of the current range, so both periods get the same time to accept, reply or bounce. A rate's change is in percentage points.</li>
+    <li>In the breakdown, groups with fewer than 5 people behind a rate are combined into one "Other" row; the table view lists every group.</li>
     <li>A bounce counts only when it is linked to a campaign. "Address found" is inferred from the address on the person's record.</li>
     <li>Older campaigns without a fixed message version count in the LinkedIn numbers and in the address lookup, but their emails sent, bounces and replies are not tracked per campaign.</li>
   </ul>
 </details>
-<main id="board" class="board" aria-live="polite"></main>
+<main id="board" class="board"></main>
 </div>
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 <script>/*BOARD_JS*/</script>

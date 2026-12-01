@@ -3,11 +3,14 @@
 Every count is a number of people (a person in two campaigns counts once in each), not
 of notices or messages. A bounce notice without a campaign link is never counted.
 
-Funnels, rates, the campaign table, the breakdowns and the bounce lists are cohorts:
+Funnels, rates, the campaign table, the breakdowns and the bounce reasons are cohorts:
 LinkedIn people whose invitation was sent in the range, email people whose email stage
-started in the range (the earliest address-lookup Task or Gmail delivery), each followed
-to later steps whenever those happened. The charts over time count events on the
-Toronto day (or Monday-started week) they happened.
+started in the range (the earliest address-lookup Task or Gmail delivery; for a deal with
+no enrollment, also a Gmail follow-up Task), each followed to later steps whenever those
+happened. The previous period's cohort is followed only until the current range starts,
+so both periods get the same time to convert. The charts over time count events on the
+Toronto day (or Monday-started week) they happened. The bounced-address list is an action
+list: people whose first notice linked to a campaign arrived in the range.
 
 `build_board` always runs QUERY_COUNT statements, however many campaigns match: per-deal
 facts come back in one query and are aggregated here, and the per-step query receives
@@ -15,8 +18,9 @@ the cohort as arrays.
 """
 
 import dataclasses
+import re
 from collections import Counter, defaultdict
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from psycopg.rows import dict_row
 from zoneinfo import ZoneInfo
@@ -31,10 +35,20 @@ SENDERS = ("all", "Arian", "Eddy", "Athena", "Leili")
 STATUSES = ("all", "active", "disabled", "finished")
 BOUNCED_LIMIT = 200
 QUERY_COUNT = 7
-SERIES = ("invites", "acceptances", "emails_sent", "linkedin_replies", "email_replies", "hard_bounces")
+ICP_OPTION_LIMIT = 30
+SERIES = (
+    "invites", "acceptances", "emails_sent", "people_emailed", "linkedin_replies", "email_replies", "hard_bounces",
+)
 _RANGE_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 _MAX_CAMPAIGN_ID = 999_999_999
-_MAX_ICP_LENGTH = 160
+_ICP_KEY = re.compile(r"[a-z0-9][a-z0-9._:-]{0,159}", re.IGNORECASE | re.ASCII)
+# Every rate on the page: metric -> (numerator, denominator) cohort counts.
+RATES = {
+    "acceptance_rate": ("accepted", "invited"),
+    "linkedin_reply_rate": ("linkedin_replied", "accepted"),
+    "hard_bounce_rate": ("hard_bounced", "emailed"),
+    "email_reply_rate": ("email_replied", "emailed"),
+}
 _CHANNEL_ORDER = {"linkedin_connect": 0, "linkedin_followup": 1, "gmail": 2}
 
 _DEAL = "crm_deal"
@@ -62,9 +76,7 @@ class BoardFilters:
             type(self.campaign) is not int or not 1 <= self.campaign <= _MAX_CAMPAIGN_ID
         ):
             raise ValueError("bad campaign id")
-        if self.icp is not None and (
-            not isinstance(self.icp, str) or not 1 <= len(self.icp) <= _MAX_ICP_LENGTH or not self.icp.isprintable()
-        ):
+        if self.icp is not None and not (isinstance(self.icp, str) and _ICP_KEY.fullmatch(self.icp)):
             raise ValueError("bad audience key")
 
     @classmethod
@@ -121,8 +133,13 @@ def _within(ts: datetime | None, lo: datetime | None, hi: datetime | None) -> bo
     return ts is not None and (lo is None or ts >= lo) and (hi is None or ts < hi)
 
 
+def _by(ts: datetime | None, until: datetime | None) -> bool:
+    """The outcome happened, and before the observation cutoff when there is one."""
+    return ts is not None and (until is None or ts < until)
+
+
 def _window(date_range: str, now: datetime) -> tuple[datetime | None, datetime | None]:
-    """The range start (local midnight) and the start of the previous period of the same length."""
+    """The range start (Toronto midnight, in UTC) and the start of the previous period of the same real length."""
     if date_range == "all":
         return None, None
     today = _local_day(now)
@@ -130,7 +147,8 @@ def _window(date_range: str, now: datetime) -> tuple[datetime | None, datetime |
         first_day = today.replace(day=1)
     else:
         first_day = today - timedelta(days=_RANGE_DAYS[date_range] - 1)
-    start = datetime.combine(first_day, time(), TIMEZONE)
+    # in UTC, so the subtraction is elapsed time even when the two periods straddle a DST change
+    start = datetime.combine(first_day, time(), TIMEZONE).astimezone(timezone.utc)
     return start, start - (now - start)
 
 
@@ -148,10 +166,11 @@ _CAMPAIGNS_SQL = f"""
 """
 
 _ICP_OPTIONS_SQL = f"""
-    SELECT DISTINCT e.audience_key AS icp
+    SELECT e.audience_key AS icp, count(*) AS people
       FROM {_ENROLL} e JOIN {_DEAL} d ON d.id = e.deal_id
      WHERE d.campaign_id = ANY(%(ids)s)
-     ORDER BY 1
+     GROUP BY 1
+     ORDER BY 2 DESC, 1
 """
 
 # One row per deal with anything on or after %(since)s. The LinkedIn reply is the first
@@ -160,14 +179,16 @@ _ICP_OPTIONS_SQL = f"""
 # permanent-failure notice linked to this campaign and Lead (emailed people only).
 _FACTS_SQL = f"""
     WITH lookups AS (
-        SELECT t.payload->>'deal_id' AS deal_key, min(t.created_at) AS first_at
+        SELECT t.payload->>'deal_id' AS deal_key,
+               min(t.created_at) FILTER (WHERE t.task_type = 'enrich_email') AS lookup_at,
+               min(t.created_at) FILTER (WHERE t.task_type = 'gmail_follow_up') AS followup_at
           FROM linkedin_task t
-         WHERE t.task_type = 'enrich_email'
+         WHERE t.task_type IN ('enrich_email', 'gmail_follow_up')
          GROUP BY 1
     ),
     gmail AS (
         SELECT o.enrollment_id, min(o.created_at) AS first_created,
-               min(o.sent_at) FILTER (WHERE o.status = 'sent') AS first_sent
+               min(o.sent_at) FILTER (WHERE o.status = 'sent' AND o.sent_at IS NOT NULL) AS first_sent
           FROM {_DELIVERY} o
          WHERE o.channel = 'gmail'
          GROUP BY o.enrollment_id
@@ -178,7 +199,8 @@ _FACTS_SQL = f"""
                COALESCE(l.email, '') <> '' AS has_email,
                CASE WHEN jsonb_typeof(l.email_providers_tried) = 'array'
                     THEN jsonb_array_length(l.email_providers_tried) ELSE 0 END > 0 AS tried,
-               LEAST(lk.first_at, g.first_created) AS email_start,
+               LEAST(lk.lookup_at, g.first_created,
+                     CASE WHEN e.id IS NULL THEN lk.followup_at END) AS email_start,
                g.first_sent
           FROM {_DEAL} d
           JOIN crm_lead l ON l.id = d.lead_id
@@ -187,7 +209,8 @@ _FACTS_SQL = f"""
           LEFT JOIN gmail g ON g.enrollment_id = e.id
          WHERE d.campaign_id = ANY(%(ids)s)
            AND (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
-           AND (d.invitation_sent_at IS NOT NULL OR lk.first_at IS NOT NULL OR g.first_created IS NOT NULL)
+           AND (d.invitation_sent_at IS NOT NULL OR lk.lookup_at IS NOT NULL OR g.first_created IS NOT NULL
+                OR (e.id IS NULL AND lk.followup_at IS NOT NULL))
     ),
     facts AS (
         SELECT b.*,
@@ -222,7 +245,7 @@ _EMAILS_SENT_SQL = f"""
       JOIN {_DEAL} d ON d.id = e.deal_id
      WHERE d.campaign_id = ANY(%(ids)s)
        AND (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
-       AND o.channel = 'gmail' AND o.status = 'sent'
+       AND o.channel = 'gmail' AND o.status = 'sent' AND o.sent_at IS NOT NULL
        AND (%(start)s::timestamptz IS NULL OR o.sent_at >= %(start)s::timestamptz)
      GROUP BY 1
 """
@@ -246,7 +269,7 @@ _STEPS_SQL = f"""
           JOIN {_DEAL} d ON d.id = e.deal_id
           LEFT JOIN li ON li.deal_id = d.id
           LEFT JOIN em ON em.deal_id = d.id
-         WHERE o.status = 'sent'
+         WHERE o.status = 'sent' AND o.sent_at IS NOT NULL
            AND CASE WHEN o.channel = 'gmail' THEN em.deal_id IS NOT NULL ELSE li.deal_id IS NOT NULL END
     ),
     credited AS (
@@ -267,8 +290,9 @@ _STEPS_SQL = f"""
      GROUP BY s.channel, s.step_index, s.variant_key
 """
 
-# One row per bounced person (campaign and Lead) of the email cohort: the first hard
-# notice, or the first temporary one when there is no hard notice.
+# The action list: one row per bounced person (campaign and Lead) in the filtered set whose
+# first notice linked to that campaign arrived in the range. The row shows the person's
+# first hard notice, or the first temporary one when there is no hard notice.
 _BOUNCED_SQL = f"""
     SELECT n.recipient, l.first_name, l.last_name, l.company_name, n.kind, n.reason, n.status_code,
            n.received_at, o.step_index AS step, n.match_rule AS matched_by,
@@ -284,13 +308,17 @@ _BOUNCED_SQL = f"""
                     WHERE qd.campaign_id = n.campaign_id AND qd.lead_id = n.lead_id
                       AND q.channel = 'gmail' AND q.status IN ('planned', 'queued')) AS later_step_queued,
            count(*) OVER () AS total
-      FROM (SELECT DISTINCT ON (n.campaign_id, n.lead_id) n.*
+      FROM (SELECT DISTINCT ON (n.campaign_id, n.lead_id) n.*,
+                   min(n.received_at) OVER (PARTITION BY n.campaign_id, n.lead_id) AS first_received
               FROM {_NOTICE} n
               JOIN {_DEAL} d ON d.campaign_id = n.campaign_id AND d.lead_id = n.lead_id
-             WHERE d.id = ANY(%(ids)s)
+              LEFT JOIN {_ENROLL} e ON e.deal_id = d.id
+             WHERE d.campaign_id = ANY(%(ids)s)
+               AND (%(icp)s::text IS NULL OR e.audience_key = %(icp)s::text)
              ORDER BY n.campaign_id, n.lead_id, (n.kind = 'hard') DESC, n.received_at, n.id) n
       JOIN crm_lead l ON l.id = n.lead_id
       LEFT JOIN {_DELIVERY} o ON o.id = n.delivery_id
+     WHERE %(start)s::timestamptz IS NULL OR n.first_received >= %(start)s::timestamptz
      ORDER BY n.received_at DESC, n.id DESC
      LIMIT %(limit)s
 """
@@ -300,14 +328,18 @@ _BOUNCED_SQL = f"""
 
 
 def _cohort(rows: list[dict], lo: datetime | None, hi: datetime | None) -> Counter:
-    """Funnel counts for the people whose LinkedIn or email cohort start falls in [lo, hi)."""
+    """Funnel counts for the people whose LinkedIn or email cohort start falls in [lo, hi).
+
+    Later steps count only when they happened before `hi` (the previous period stops
+    being observed where the current range starts); the current range has no cutoff.
+    """
     c = Counter()
     for r in rows:
         if _within(r["invited_at"], lo, hi):
             c["invited"] += 1
-            if r["connected_at"] is not None:
+            if _by(r["connected_at"], hi):
                 c["accepted"] += 1
-                if r["linkedin_reply_at"] is not None:
+                if _by(r["linkedin_reply_at"], hi):
                     c["linkedin_replied"] += 1
         if _within(r["email_start"], lo, hi):
             c["reached"] += 1
@@ -317,11 +349,11 @@ def _cohort(rows: list[dict], lo: datetime | None, hi: datetime | None) -> Count
                 c["not_found"] += 1
             else:
                 c["no_answer"] += 1
-            if r["first_sent"] is not None:
+            if _by(r["first_sent"], hi):
                 c["emailed"] += 1
-                if r["hard_at"] is not None:
+                if _by(r["hard_at"], hi):
                     c["hard_bounced"] += 1
-                if r["email_reply_at"] is not None:
+                if _by(r["email_reply_at"], hi):
                     c["email_replied"] += 1
     return c
 
@@ -330,23 +362,20 @@ def _active(c: Counter) -> bool:
     return bool(c["invited"] or c["reached"])
 
 
+def _rates(c: Counter) -> dict:
+    """The one place a cohort's rates are computed; KPIs, campaign rows and breakdowns read it."""
+    return {metric: _stat(c[part], c[whole]) for metric, (part, whole) in RATES.items()}
+
+
 def _kpis(c: Counter) -> dict:
+    rates = _rates(c)
     return {
         "invites": c["invited"],
-        "acceptance_rate": pct(c["accepted"], c["invited"]),
-        "linkedin_reply_rate": pct(c["linkedin_replied"], c["accepted"]),
+        "acceptance_rate": rates["acceptance_rate"]["rate"],
+        "linkedin_reply_rate": rates["linkedin_reply_rate"]["rate"],
         "people_emailed": c["emailed"],
-        "hard_bounce_rate": pct(c["hard_bounced"], c["emailed"]),
-        "email_reply_rate": pct(c["email_replied"], c["emailed"]),
-    }
-
-
-def _rates(c: Counter) -> dict:
-    return {
-        "acceptance_rate": _stat(c["accepted"], c["invited"]),
-        "linkedin_reply_rate": _stat(c["linkedin_replied"], c["accepted"]),
-        "hard_bounce_rate": _stat(c["hard_bounced"], c["emailed"]),
-        "email_reply_rate": _stat(c["email_replied"], c["emailed"]),
+        "hard_bounce_rate": rates["hard_bounce_rate"]["rate"],
+        "email_reply_rate": rates["email_reply_rate"]["rate"],
     }
 
 
@@ -362,6 +391,7 @@ def _step_rates(channel: str, c: Counter) -> dict:
 
 def _campaign_row(campaign: dict, c: Counter) -> dict:
     bound = campaign["bound"]
+    rates = _rates(c)
 
     def email(value):
         return value if bound else None
@@ -374,15 +404,15 @@ def _campaign_row(campaign: dict, c: Counter) -> dict:
         "version_bound": bound,
         "invited": c["invited"],
         "accepted": c["accepted"],
-        "accepted_pct": pct(c["accepted"], c["invited"]),
+        "accepted_pct": rates["acceptance_rate"]["rate"],
         "linkedin_replied": c["linkedin_replied"],
-        "linkedin_replied_pct": pct(c["linkedin_replied"], c["accepted"]),
+        "linkedin_replied_pct": rates["linkedin_reply_rate"]["rate"],
         "reached": c["reached"],
         "emailed": email(c["emailed"]),
         "hard_bounced": email(c["hard_bounced"]),
-        "hard_bounced_pct": email(pct(c["hard_bounced"], c["emailed"])),
+        "hard_bounced_pct": email(rates["hard_bounce_rate"]["rate"]),
         "email_replied": email(c["email_replied"]),
-        "email_replied_pct": email(pct(c["email_replied"], c["emailed"])),
+        "email_replied_pct": email(rates["email_reply_rate"]["rate"]),
     }
 
 
@@ -396,6 +426,7 @@ def _series(facts: list[dict], emails_sent: list[dict], start: datetime | None, 
     events = {
         "invites": lambda r: r["invited_at"],
         "acceptances": lambda r: r["connected_at"] if r["invited_at"] is not None else None,
+        "people_emailed": lambda r: r["first_sent"],
         "linkedin_replies": lambda r: r["linkedin_reply_at"],
         "email_replies": lambda r: r["email_reply_at"],
         "hard_bounces": lambda r: r["hard_at"],
@@ -413,7 +444,7 @@ def _series(facts: list[dict], emails_sent: list[dict], start: datetime | None, 
         seen = [day for c in counts.values() for day in c]
         first = min(seen) if seen else None
     else:
-        first = start.astimezone(TIMEZONE).date()
+        first = _local_day(start)
     buckets = []
     if first is not None:
         step = timedelta(days=7 if weekly else 1)
@@ -438,7 +469,10 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
     by_id = {row["id"]: row for row in chosen}
     ids = list(by_id)
 
-    icp_options = [r["icp"] for r in _rows(conn, _ICP_OPTIONS_SQL, {"ids": ids})]
+    audiences = [r["icp"] for r in _rows(conn, _ICP_OPTIONS_SQL, {"ids": ids})]
+    icp_options = audiences[:ICP_OPTION_LIMIT]
+    if filters.icp in audiences and filters.icp not in icp_options:
+        icp_options.append(filters.icp)
     facts = _rows(conn, _FACTS_SQL, {"ids": ids, "icp": filters.icp, "since": previous_start})
     emails_sent = _rows(
         conn, _EMAILS_SENT_SQL, {"ids": ids, "icp": filters.icp, "start": start, "tz": TIMEZONE_NAME}
@@ -458,14 +492,12 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
         per_icp[r["icp"]].append(r)
         per_sender[by_id[r["campaign_id"]]["sender"]].append(r)
 
-    campaign_rows, excluded_unbound = [], 0
+    campaign_rows = []
     for cid, rows in per_campaign.items():
         c = _cohort(rows, start, None)
-        if not _active(c):
-            continue
-        campaign_rows.append(_campaign_row(by_id[cid], c))
-        if not by_id[cid]["bound"] and c["reached"]:
-            excluded_unbound += 1
+        if _active(c):
+            campaign_rows.append(_campaign_row(by_id[cid], c))
+    excluded_unbound = sum(1 for row in campaign_rows if not row["version_bound"])
     campaign_rows.sort(key=lambda row: (-row["invited"], -row["id"]))
 
     icp_rows = []
@@ -508,7 +540,9 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
         for reason, people in sorted(reasons.items(), key=lambda item: (-item[1], item[0]))
     ]
 
-    bounced_rows = _rows(conn, _BOUNCED_SQL, {"ids": [r["id"] for r in emailed_cohort], "limit": BOUNCED_LIMIT})
+    bounced_rows = _rows(
+        conn, _BOUNCED_SQL, {"ids": ids, "icp": filters.icp, "start": start, "limit": BOUNCED_LIMIT}
+    )
     bounced_total = bounced_rows[0]["total"] if bounced_rows else 0
     bounced = [
         {
@@ -518,7 +552,7 @@ def build_board(conn, filters: BoardFilters, now: datetime) -> dict:
             "kind": r["kind"],
             "reason": r["reason"],
             "status_code": r["status_code"],
-            "received_at": r["received_at"].isoformat(),
+            "received_day": _local_day(r["received_at"]).isoformat(),
             "step": r["step"],
             "matched_by": r["matched_by"],
             "emails_after_bounce": r["emails_after_bounce"],

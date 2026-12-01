@@ -81,10 +81,8 @@ def test_kpis_compare_with_the_previous_period_of_the_same_length(pg):
     b.person(c, invited_at=NOW - 80 * DAY)
 
     data = board(pg, date_range="30d")
-    start = datetime(2026, 10, 31, tzinfo=TORONTO)
 
-    assert data["filters"]["start"] == start.isoformat()
-    assert data["filters"]["previous_start"] == (start - (NOW - start)).isoformat()
+    assert datetime.fromisoformat(data["filters"]["start"]) == datetime(2026, 10, 31, tzinfo=TORONTO)
     current, previous = data["kpis"]["current"], data["kpis"]["previous"]
     assert (current["invites"], current["acceptance_rate"]) == (2, 50.0)
     assert (previous["invites"], previous["acceptance_rate"]) == (1, 100.0)
@@ -93,6 +91,35 @@ def test_kpis_compare_with_the_previous_period_of_the_same_length(pg):
     assert everything["kpis"]["previous"] is None
     assert everything["filters"]["start"] is None
     assert everything["kpis"]["current"]["invites"] == 4
+
+
+def test_previous_period_has_the_same_real_length_across_the_dst_change(pg):
+    now = utc(2026, 11, 10, 12)  # a 7-day range starts in EST, its previous period in EDT
+    filters = build_board(pg, BoardFilters(date_range="7d"), now)["filters"]
+
+    start = datetime.fromisoformat(filters["start"]).astimezone(timezone.utc)
+    previous = datetime.fromisoformat(filters["previous_start"]).astimezone(timezone.utc)
+    assert start == utc(2026, 11, 4, 5)
+    assert (start - previous).total_seconds() == (now - start).total_seconds()
+
+
+def test_the_previous_cohort_is_observed_only_until_the_range_starts(pg):
+    c = b.campaign("bias")
+    b.person(c, invited_at=OLD, connected_at=NOW - 2 * DAY)  # accepted only after the range began
+    b.person(c, invited_at=OLD, connected_at=OLD + DAY)
+    b.person(c, invited_at=R, connected_at=R + HOUR)
+    replied_late = email_person(c, at=OLD, email="late@example.com")
+    emailed(replied_late, at=OLD + HOUR)
+    b.inbound_gmail(replied_late, sent_at=R)
+    b.bounce(lead=replied_late.lead, campaign=c, kind="hard", received_at=R + HOUR)
+    emailed(email_person(c, at=OLD, email="sentlate@example.com"), at=R)
+
+    data = board(pg)
+
+    previous, current = data["kpis"]["previous"], data["kpis"]["current"]
+    assert (previous["invites"], previous["acceptance_rate"]) == (2, 50.0)
+    assert (previous["people_emailed"], previous["email_reply_rate"], previous["hard_bounce_rate"]) == (1, 0.0, 0.0)
+    assert (current["invites"], current["acceptance_rate"]) == (1, 100.0)
 
 
 def test_daily_buckets_follow_toronto_days(pg):
@@ -148,6 +175,7 @@ def test_email_funnel_counts_people(pg):
     email_person(c, email="")
     for deal in (hard, replier, plain):
         emailed(deal)
+    emailed(replier, at=R + 5 * HOUR, step=1)
     for hours in (2, 3, 4):
         b.bounce(lead=hard.lead, campaign=c, kind="hard", received_at=R + hours * HOUR)
     b.bounce(lead=plain.lead, campaign=c, kind="soft", reason="mailbox_full", received_at=R + 2 * HOUR)
@@ -167,7 +195,8 @@ def test_email_funnel_counts_people(pg):
     }
     current = data["kpis"]["current"]
     assert (current["people_emailed"], current["hard_bounce_rate"], current["email_reply_rate"]) == (3, 33.3, 33.3)
-    assert total(data, "emails_sent") == 3
+    assert total(data, "emails_sent") == 4
+    assert total(data, "people_emailed") == 3
     assert by_bucket(data, "hard_bounces") == {**by_bucket(data, "hard_bounces"), day(R + 2 * HOUR): 1}
     assert total(data, "hard_bounces") == 1
     assert total(data, "email_replies") == 1
@@ -187,7 +216,8 @@ def test_the_email_stage_starts_at_the_earliest_task_or_delivery(pg):
 
     assert (data["funnels"]["email"]["reached"], data["funnels"]["email"]["emailed"]) == (1, 1)
     assert total(data, "emails_sent") == 2
-    assert data["kpis"]["previous"]["people_emailed"] == 1
+    # "early" belongs to the previous cohort, but its first email went out after the range began
+    assert data["kpis"]["previous"]["people_emailed"] == 0
 
 
 def test_unbound_campaigns_are_left_out_of_later_email_steps(pg):
@@ -206,6 +236,57 @@ def test_unbound_campaigns_are_left_out_of_later_email_steps(pg):
     assert row["version_bound"] is False and row["reached"] == 1
     for key in ("emailed", "hard_bounced", "hard_bounced_pct", "email_replied", "email_replied_pct"):
         assert row[key] is None
+
+
+def test_unbound_campaigns_with_any_cohort_people_are_counted_as_excluded(pg):
+    linkedin_only = b.campaign("unbound-linkedin", bound=False)
+    b.person(linkedin_only, invited_at=R)
+    legacy_email = b.campaign("unbound-email", bound=False)
+    deal = b.person(legacy_email, email="legacy@example.com")
+    b.created(b.gmail_followup_task(deal, scheduled_at=R), R)
+    bound = b.campaign("bound-followup")
+    bound_deal = b.person(bound, email="bound@example.com")
+    b.created(b.gmail_followup_task(bound_deal, scheduled_at=R), R)
+
+    data = board(pg)
+
+    assert data["excluded_unbound"] == 2
+    assert {r["name"] for r in data["campaigns"]} == {"unbound-linkedin", "unbound-email"}
+    assert (data["funnels"]["email"]["reached"], data["funnels"]["email"]["found"]) == (1, 1)
+
+
+def test_sent_deliveries_without_a_send_time_are_ignored(pg):
+    from linkedin.models import OutboundDelivery
+
+    c = b.campaign("nulltime")
+    deal = email_person(c, email="n@example.com")
+    delivery = emailed(deal)
+    OutboundDelivery.objects.filter(pk=delivery.pk).update(sent_at=None)
+
+    data = board(pg, date_range="all")
+
+    assert total(data, "emails_sent") == 0 and total(data, "people_emailed") == 0
+    assert data["funnels"]["email"]["emailed"] == 0
+    assert data["breakdowns"]["step"] == [] and data["breakdowns"]["variant"] == []
+
+
+def test_the_bounced_list_holds_bounces_received_in_the_range(pg):
+    c = b.campaign("action-list")
+    recent = email_person(c, at=OLD, email="recent@example.com")
+    delivery = emailed(recent, at=OLD + HOUR)
+    b.bounce(lead=recent.lead, campaign=c, delivery=delivery, recipient="recent@example.com", received_at=R)
+    earlier = email_person(c, at=OLD, email="earlier@example.com")
+    emailed(earlier, at=OLD + HOUR)
+    b.bounce(lead=earlier.lead, campaign=c, recipient="earlier@example.com", received_at=OLD + 2 * HOUR)
+    b.bounce(lead=earlier.lead, campaign=c, recipient="earlier@example.com", received_at=R)
+
+    data = board(pg)
+
+    assert [r["recipient"] for r in data["bounced"]["rows"]] == ["recent@example.com"]
+    assert data["bounced"]["rows"][0]["received_day"] == day(R)
+    assert data["bounce_reasons"] == []  # the reasons follow the email cohort, which began before the range
+    everything = board(pg, date_range="all")["bounced"]["rows"]
+    assert {r["recipient"] for r in everything} == {"recent@example.com", "earlier@example.com"}
 
 
 def test_bounces_without_a_campaign_link_or_lead_are_never_counted(pg):
@@ -254,15 +335,17 @@ def three_campaigns(db):
     bravo = b.owned_by(b.campaign("bravo", status="disabled"), "chukyjack")
     charlie = b.owned_by(b.campaign("charlie", status="finished"), "athenaaghdami")
     b.person(alpha, audience="aud-a", invited_at=R)
-    b.person(alpha, audience="aud-b", invited_at=R, connected_at=R + HOUR)
+    accepted = b.person(alpha, audience="aud-b", invited_at=R, connected_at=R + HOUR)
+    b.linkedin_connect(accepted, variant="c1", sent_at=R)
     bounced = email_person(bravo, audience="aud-a", invited_at=R, email="bb@example.com")
-    b.bounce(lead=bounced.lead, campaign=bravo, kind="hard", received_at=R + 2 * HOUR)
-    emailed(bounced)
+    delivery = emailed(bounced)
+    b.bounce(lead=bounced.lead, campaign=bravo, delivery=delivery, kind="hard", received_at=R + 2 * HOUR)
     b.person(charlie, audience="aud-c", invited_at=R)
     return alpha, bravo, charlie
 
 
 def summary(data):
+    k, email = data["kpis"]["current"], data["funnels"]["email"]
     return {
         "invited": data["funnels"]["linkedin"]["invited"],
         "invites": total(data, "invites"),
@@ -270,33 +353,55 @@ def summary(data):
         "senders": [r["sender"] for r in data["breakdowns"]["sender"]],
         "bounced": len(data["bounced"]["rows"]),
         "hard": total(data, "hard_bounces"),
+        "kpis": (k["invites"], k["acceptance_rate"], k["people_emailed"], k["hard_bounce_rate"]),
+        "email": (email["reached"], email["emailed"], email["hard_bounced"]),
+        "emails_sent": total(data, "emails_sent"),
+        "steps": sorted((r["channel"], r["step"]) for r in data["breakdowns"]["step"]),
+        "variants": sorted((r["channel"], r["step"], r["variant"]) for r in data["breakdowns"]["variant"]),
+        "reasons": [(r["reason"], r["people"]) for r in data["bounce_reasons"]],
     }
+
+
+NOTHING = {
+    "invited": 0, "invites": 0, "campaigns": set(), "senders": [], "bounced": 0, "hard": 0,
+    "kpis": (0, None, 0, None), "email": (0, 0, 0), "emails_sent": 0, "steps": [], "variants": [], "reasons": [],
+}
+ARIAN = {
+    **NOTHING, "invited": 2, "invites": 2, "campaigns": {"alpha"}, "senders": ["Arian"],
+    "kpis": (2, 50.0, 0, None), "steps": [("linkedin_connect", 0)], "variants": [("linkedin_connect", 0, "c1")],
+}
+EDDY = {
+    **NOTHING, "invited": 1, "invites": 1, "campaigns": {"bravo"}, "senders": ["Eddy"], "bounced": 1, "hard": 1,
+    "kpis": (1, 0.0, 1, 100.0), "email": (1, 1, 1), "emails_sent": 1,
+    "steps": [("gmail", 0)], "variants": [("gmail", 0, "v1")], "reasons": [("no_such_mailbox", 1)],
+}
 
 
 def test_each_filter_narrows_every_section(pg, three_campaigns):
     alpha, bravo, charlie = three_campaigns
 
     assert summary(board(pg)) == {
-        "invited": 4, "invites": 4, "campaigns": {"alpha", "bravo", "charlie"},
-        "senders": ["Arian", "Athena", "Eddy"], "bounced": 1, "hard": 1,
+        **EDDY, "invited": 4, "invites": 4, "campaigns": {"alpha", "bravo", "charlie"},
+        "senders": ["Arian", "Athena", "Eddy"], "kpis": (4, 25.0, 1, 100.0),
+        "steps": [("gmail", 0), ("linkedin_connect", 0)],
+        "variants": [("gmail", 0, "v1"), ("linkedin_connect", 0, "c1")],
     }
-    assert summary(board(pg, sender="Arian")) == {
-        "invited": 2, "invites": 2, "campaigns": {"alpha"}, "senders": ["Arian"], "bounced": 0, "hard": 0,
+    assert summary(board(pg, sender="Arian")) == ARIAN
+    assert summary(board(pg, sender="Eddy")) == EDDY
+    assert summary(board(pg, status="active")) == ARIAN
+    assert summary(board(pg, status="disabled")) == EDDY
+    assert summary(board(pg, status="finished")) == {
+        **NOTHING, "invited": 1, "invites": 1, "campaigns": {"charlie"}, "senders": ["Athena"], "kpis": (1, 0.0, 0, None),
     }
-    assert summary(board(pg, sender="Eddy")) == {
-        "invited": 1, "invites": 1, "campaigns": {"bravo"}, "senders": ["Eddy"], "bounced": 1, "hard": 1,
-    }
-    assert summary(board(pg, status="finished"))["campaigns"] == {"charlie"}
-    assert summary(board(pg, campaign=alpha.id)) == summary(board(pg, sender="Arian"))
+    assert summary(board(pg, campaign=alpha.id)) == ARIAN
+    assert summary(board(pg, campaign=bravo.id)) == EDDY
     by_icp = board(pg, icp="aud-a")
     assert summary(by_icp) == {
-        "invited": 2, "invites": 2, "campaigns": {"alpha", "bravo"},
-        "senders": ["Arian", "Eddy"], "bounced": 1, "hard": 1,
+        **EDDY, "invited": 2, "invites": 2, "campaigns": {"alpha", "bravo"},
+        "senders": ["Arian", "Eddy"], "kpis": (2, 0.0, 1, 100.0),
     }
     assert [r["icp"] for r in by_icp["breakdowns"]["icp"]] == ["aud-a"]
-    assert summary(board(pg, sender="Leili")) == {
-        "invited": 0, "invites": 0, "campaigns": set(), "senders": [], "bounced": 0, "hard": 0,
-    }
+    assert summary(board(pg, sender="Leili")) == NOTHING
 
 
 def test_filter_options_follow_sender_and_status(pg, three_campaigns):
@@ -313,6 +418,20 @@ def test_filter_options_follow_sender_and_status(pg, three_campaigns):
     assert eddy["icp_options"] == []
     assert board(pg, sender="Eddy")["filters"]["icp_options"] == ["aud-a"]
     assert [o["id"] for o in board(pg, status="active")["filters"]["campaign_options"]] == [alpha.id]
+
+
+def test_icp_options_are_the_largest_thirty_plus_the_selected_key(pg):
+    c = b.campaign("many-audiences")
+    for _ in range(3):
+        b.person(c, audience="zz-big", invited_at=R)
+    for i in range(35):
+        b.person(c, audience=f"aud-{i:02d}", invited_at=R)
+
+    options = board(pg)["filters"]["icp_options"]
+    assert options == ["zz-big"] + [f"aud-{i:02d}" for i in range(29)]
+    selected = board(pg, icp="aud-34")["filters"]["icp_options"]
+    assert len(selected) == 31 and selected[-1] == "aud-34"
+    assert "nope" not in board(pg, icp="nope")["filters"]["icp_options"]
 
 
 # --- breakdowns, bounces, empty ----------------------------------------------------
@@ -400,6 +519,8 @@ def test_bounced_list_is_newest_first_and_capped(pg):
     assert (first["kind"], first["reason"], first["status_code"], first["step"]) == ("hard", "no_such_mailbox", "5.1.1", 0)
     assert (first["matched_by"], first["emails_after_bounce"], first["later_step_queued"]) == ("message_id", 0, False)
     assert first["company"] == "Example Co"
+    assert first["received_day"] == day(R + 2 * HOUR + 202 * timedelta(minutes=1))
+    assert "received_at" not in first
 
 
 def test_a_set_with_no_data_returns_zeros_and_null_rates(pg):
@@ -483,11 +604,21 @@ def test_filters_have_defaults():
         {"icp": ""},
         {"icp": "x" * 161},
         {"icp": "bad\nkey"},
+        {"icp": "has space"},
+        {"icp": "a/b"},
+        {"icp": "-leading"},
+        {"icp": "caf\u00e9"},
+        {"icp": "\u212a"},
     ],
 )
 def test_invalid_filters_are_rejected(kwargs):
     with pytest.raises(ValueError):
         BoardFilters(**kwargs)
+
+
+@pytest.mark.parametrize("key", ["aud-a", "CSPs", "soc2-class-a.v1:x", "a" * 160])
+def test_audience_keys_are_accepted(key):
+    assert BoardFilters(icp=key).icp == key
 
 
 def test_filters_from_a_query_string():
