@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--expected-release", required=True)
     parser.add_argument("--origin", action="store_true", help="Probe the Mac HTTPS origin instead of Vercel")
-    parser.add_argument("--integrations", nargs="+", choices=("slack", "social", "status"), default=["slack"])
+    parser.add_argument("--integrations", nargs="+", choices=("slack", "status"), default=["slack"])
     args = parser.parse_args()
     base = origin_url(args.base_url)
     values = dotenv_values(args.env_file, interpolate=False)
@@ -43,9 +43,8 @@ def main():
             results.append({"check": "campaign_endpoint_absent", "passed": response.status_code == 404})
             response = client.post(base + "/v1/rb2b/intake", headers={"Authorization": "Bearer " + key}, json={})
             results.append({"check": "retired_rb2b_route_absent", "passed": response.status_code == 404})
-            if "social" in args.integrations:
-                response = client.post(base + "/v1/social/queue", headers={"Authorization": "Bearer " + key}, json={})
-                results.append({"check": "health_key_cannot_write_social", "passed": response.status_code == 401})
+            response = client.post(base + "/v1/social/queue", headers={"Authorization": "Bearer " + key}, json={})
+            results.append({"check": "social_queue_route_absent", "passed": response.status_code == 404})
             if "status" in args.integrations:
                 response = client.get(base + "/v1/status/heartbeats", headers={"Authorization": "Bearer " + key})
                 results.append({"check": "health_key_cannot_read_status", "passed": response.status_code == 401})

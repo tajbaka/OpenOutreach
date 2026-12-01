@@ -47,7 +47,7 @@ def invoke(app, path, *, key="", body=b"", method="POST", headers=None, query=""
 
 @pytest.fixture
 def app():
-    instance = App(Config(KEYS, {name: "fake-" + name for name in ("slack", "social", "status")}, "test-release"),
+    instance = App(Config(KEYS, {name: "fake-" + name for name in ("slack", "status")}, "test-release"),
                    probe=lambda *_: None)
     yield instance
     instance.close()
@@ -69,7 +69,7 @@ def test_health_is_authenticated_read_only_and_not_a_write_capability(app):
     response = invoke(app, relay.ROUTES["health"], key=KEYS["health"], method="GET")
     assert response["status"] == 200
     assert json.loads(response["body"])["database_roles_restricted"] is True
-    assert json.loads(response["body"])["checked"] == ["slack", "social", "status"]
+    assert json.loads(response["body"])["checked"] == ["slack", "status"]
     assert response["headers"]["Cache-Control"] == "no-store"
     assert invoke(app, relay.ROUTES["health"], key=KEYS["health"])["status"] == 405
     assert invoke(app, relay.ROUTES["health"], key=KEYS["health"], method="GET", query="sql=SELECT+1")["status"] == 404

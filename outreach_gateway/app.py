@@ -29,7 +29,7 @@ class Config:
         if env.get("OUTREACH_GATEWAY_MODE") != "origin":
             raise ValueError("The host API requires origin mode")
         enabled = {"slack", "health"}
-        for name in ("social", "status"):
+        for name in ("status",):
             if env.get(KEYS[name]) or env.get(DATABASE_VARS[name]):
                 enabled.add(name)
         keys = {name: env.get(KEYS[name], "") for name in enabled}
@@ -157,20 +157,6 @@ class App:
         body = env["wsgi.input"].read(length)
         if len(body) != length:
             return 400, b'{"error":"incomplete_body"}', "application/json"
-        if kind == "social":
-            from outreach_gateway.social import handle, InvalidRequest, PayloadConflict
-            if env.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower() != "application/json":
-                return 415, b'{"error":"json_required"}', "application/json"
-            try:
-                result = handle(self.config.databases[kind], json.loads(body))
-                return 200, json.dumps(result).encode(), "application/json"
-            except PayloadConflict:
-                return 409, b'{"error":"reference_payload_conflict"}', "application/json"
-            except (InvalidRequest, json.JSONDecodeError, UnicodeError):
-                return 400, b'{"error":"invalid_request"}', "application/json"
-            except Exception as exc:
-                logger.warning("Social queue operation failed type=%s", type(exc).__name__)
-                return 503, b'{"error":"queue_unavailable","outcome":"unknown"}', "application/json"
         headers = {"Content-Type": env.get("CONTENT_TYPE", "")}
         headers.update({"X-Slack-Request-Timestamp": env.get("HTTP_X_SLACK_REQUEST_TIMESTAMP", ""),
                         "X-Slack-Signature": env.get("HTTP_X_SLACK_SIGNATURE", "")})

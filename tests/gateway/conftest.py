@@ -53,25 +53,8 @@ def local_postgres(tmp_path_factory):
         with psycopg.connect(admin_url, autocommit=True) as conn:
             for table in SLACK_READ:
                 conn.execute(f'CREATE TABLE "{table}" (id bigserial PRIMARY KEY)')
-            conn.execute("""CREATE TABLE linkedin_linkedinrepost (
-                id bigserial PRIMARY KEY,external_ref varchar(100) UNIQUE NOT NULL,operator varchar(80) NOT NULL,
-                post_url varchar(200) NOT NULL,commentary text NOT NULL,status varchar(20) NOT NULL,
-                scheduled_for timestamptz,started_at timestamptz,completed_at timestamptz,click_attempted_at timestamptz,
-                result_url varchar(200) NOT NULL,error_type varchar(80) NOT NULL,retry_count smallint NOT NULL DEFAULT 0,
-                created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,
-                CHECK(status IN ('queued','running','sent','failed','uncertain','skipped')),
-                CHECK(status <> 'sent' OR result_url <> ''))""")
-            conn.execute("""CREATE TABLE linkedin_linkedinpost (
-                id bigserial PRIMARY KEY,external_ref varchar(100) UNIQUE NOT NULL,operator varchar(80) NOT NULL,
-                commentary text NOT NULL DEFAULT '',media_kind varchar(20) NOT NULL DEFAULT '',media_url varchar(500) NOT NULL DEFAULT '',
-                media_sha256 varchar(64) NOT NULL DEFAULT '',media_bytes integer,media_name varchar(200) NOT NULL DEFAULT '',
-                document_title varchar(200) NOT NULL DEFAULT '',status varchar(20) NOT NULL DEFAULT 'queued',
-                scheduled_for timestamptz,started_at timestamptz,completed_at timestamptz,click_attempted_at timestamptz,
-                result_url varchar(200) NOT NULL DEFAULT '',error_type varchar(80) NOT NULL DEFAULT '',retry_count smallint NOT NULL DEFAULT 0,
-                created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,
-                CHECK(status IN ('queued','running','sent','failed','uncertain','skipped')),
-                CHECK(status <> 'sent' OR result_url <> ''),CHECK(media_kind IN ('','image','document')),
-                CHECK(commentary <> '' OR media_kind <> ''))""")
+            for table in ("linkedin_linkedinpost", "linkedin_linkedinrepost"):
+                conn.execute(f'CREATE TABLE "{table}" (id bigserial PRIMARY KEY)')
             conn.execute("CREATE TABLE linkedin_daemonheartbeat (id bigserial PRIMARY KEY,sender varchar(100) UNIQUE NOT NULL,last_alive timestamptz,runtime_mode varchar(16) NOT NULL,rb2b_coordination jsonb DEFAULT '{}')")
             identity = str(conn.execute("SELECT system_identifier FROM pg_control_system()").fetchone()[0])
         admin_env, provider_env = root / "admin.env", root / "provider.env"
@@ -84,7 +67,7 @@ def local_postgres(tmp_path_factory):
             patch.setattr(sys, "argv", common + ["--provider-env-file", str(provider_env), "--output", str(initial)])
             prepare.main()
             old = dict(dotenv_values(initial, interpolate=False))
-            patch.setattr(sys, "argv", common + ["--extend-env-file", str(initial), "--output", str(extended), "--integrations", "social", "status"])
+            patch.setattr(sys, "argv", common + ["--extend-env-file", str(initial), "--output", str(extended), "--integrations", "status"])
             prepare.main()
         yield {"admin": admin_url, "env": dict(dotenv_values(extended, interpolate=False)), "initial": old,
                "initial_path": initial, "root": root}

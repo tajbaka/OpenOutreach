@@ -18,15 +18,14 @@ and timestamp checks also run on the Mac. No SQL, campaign, file or admin endpoi
 is exposed. Existing sender selection, task deduplication, draft leases and Slack
 UI behavior remain in their original handlers.
 
-The gateway has four exact routes, each with a different random credential.
-Social Studio and Status Checker are optional scopes; an existing Slack-only
-configuration still starts, and unconfigured optional routes return 404.
+The gateway has three exact routes, each with a different random credential.
+Status Checker is optional; an existing Slack-only configuration still starts,
+and its unconfigured route returns 404. Social Studio is excluded.
 
 | Route | Method | Credential | Work |
 | --- | --- | --- | --- |
 | `/v1/slack/interactions` | POST | `OUTREACH_GATEWAY_SLACK_KEY` | Existing signed Slack interactions |
 | `/v1/health` | GET | `OUTREACH_GATEWAY_HEALTH_KEY` | Read-only database/grant readiness |
-| `/v1/social/queue` | POST | `OUTREACH_GATEWAY_SOCIAL_KEY` | Post/repost put, queued-only cancel, status by reference |
 | `/v1/status/heartbeats` | GET | `OUTREACH_GATEWAY_STATUS_KEY` | Email-only sender heartbeat reads |
 
 Credentials are bearer headers, at least 32 characters, independently generated.
@@ -57,7 +56,7 @@ a temporary quick-tunnel hostname is not a production configuration.
    its settings, and a blank CLI pull is not evidence that they are unset.
 4. Preview `python -m outreach_gateway.prepare --admin-env-file <existing-env>
    --provider-env-file <private-provider-env> --output <private-gateway-env>`.
-   Add `--integrations slack social status --release <git-commit>` for all three apps.
+   Add `--integrations slack status --release <git-commit>` to include Status Checker.
    Apply additionally requires `--apply --expected-system-id <verified-cluster>`.
    It connects on loopback, creates a separate non-superuser role for each selected
    integration with only its listed grants, and writes a new mode-0600 environment file. It refuses existing
@@ -75,10 +74,10 @@ a temporary quick-tunnel hostname is not a production configuration.
    Confirm unauthenticated requests and cross-route credentials fail.
 
 If the Slack-only candidate was already installed, use `prepare` with
-`--extend-env-file <existing-gateway-env> --integrations social status
+`--extend-env-file <existing-gateway-env> --integrations status
 --output <new-private-gateway-env> --release <new-git-commit>`, plus the admin,
 port, cluster-identity and apply arguments above. This preserves the existing
-Slack/health keys and role, and creates only the two new roles and credentials.
+Slack/health keys and role, and creates only the Status role and credential.
 It refuses an already-configured scope or existing target role/file. Verify the
 new release/configuration with `--check` before updating the gateway LaunchAgent.
 The installer refuses to overwrite an existing job: drain/stop only
@@ -88,19 +87,16 @@ a gateway-only upgrade; never stop or restart the sender supervisor for it.
 
 ## Consumer contracts
 
-Social Studio sends JSON containing `kind` (`post` or `repost`) and `operation`
-(`put`, `cancel` or `status`). The payload uses its existing camelCase fields.
-`put` preserves exact approved copy/media and the durable `externalRef`: only
-the schedule of an identical queued payload can change. Different content under
-the same reference returns 409. Running or terminal rows remain unchanged;
-`cancel` changes only queued rows to skipped. Status responses include only the
-requested references (up to 500 per request). No arbitrary table, SQL, status,
-operator outside Arian/Chuka, retry or campaign operation is accepted. A Social
-key authorizes queue operations, so it stays in the authenticated server/CLI;
-the existing approval checks remain in Social Studio before calling the API.
+Social Studio's API integration was discarded at the owner's request on
+2026-11-30 after confirming the dashboard was removed from Vercel. There is no
+`/v1/social/queue` route, Social key, or Social role setup in this release.
+Its feature branch was reverted to the unchanged main source. Keep the local
+app's existing SQL path; it can use localhost on the DB Mac or private Tailscale
+connectivity from approved devices. This source change does not configure that
+network restriction or fix the independent cloud-approval trust issue. Do not
+start a polling replacement or automatically trust Sanity schedule flags.
 
-The Social role has SELECT/INSERT/UPDATE on `linkedin_linkedinrepost` and
-`linkedin_linkedinpost` only. The status role has SELECT only on
+The Status role has SELECT only on
 `linkedin_daemonheartbeat` and defaults to read-only transactions. Its API returns
 only sender, last-alive and runtime mode for email-only rows. Null and stale
 timestamps are preserved; neither the API nor collector substitutes the current
@@ -131,8 +127,7 @@ OUTREACH_GATEWAY_HEALTH_KEY=<different new secret>
 
 Keep `SLACK_SIGNING_SECRET` in Vercel for ingress checks.
 The host retains its restricted `DATABASE_URL`, Slack bot and model credentials.
-It also retains `OUTREACH_GATEWAY_SOCIAL_DATABASE_URL` and
-`OUTREACH_GATEWAY_STATUS_DATABASE_URL` when those scopes are enabled. These SQL
+It also retains `OUTREACH_GATEWAY_STATUS_DATABASE_URL` when Status is enabled. These SQL
 credentials never go to Vercel.
 After verification, remove database credentials
 from the new Vercel deployment, and remove unnecessary bot/model credentials from
@@ -150,18 +145,23 @@ because RB2B used it. No RB2B role has been installed by this Windows work; if
 someone installed an earlier gateway candidate on the Mac, inspect and retire
 only its dedicated RB2B login locally after confirming its ownership.
 
-For Social Studio's hosted dashboard and its local publisher CLI, set
-`OUTREACH_GATEWAY_MODE=relay`, `OUTREACH_GATEWAY_URL`, and only
-`OUTREACH_GATEWAY_SOCIAL_KEY`. Both paths use the same transport. For Status
-Checker set the mode/URL plus only `OUTREACH_GATEWAY_STATUS_KEY`; preserve
-`OO_EMAIL_SENDERS`. Its own Neon `DATABASE_URL`/`STATUS_DATABASE_URL` is unrelated
-and must remain. After each consumer passes verification, remove that consumer's
-`OPENOUTREACH_DATABASE_URL`. Never use `NEXT_PUBLIC_` for any credential.
+For Status Checker set `OUTREACH_GATEWAY_MODE=relay`, `OUTREACH_GATEWAY_URL`,
+and only `OUTREACH_GATEWAY_STATUS_KEY`; preserve `OO_EMAIL_SENDERS`. Its own
+Neon `DATABASE_URL`/`STATUS_DATABASE_URL` is unrelated and must remain. After
+verification, remove its `OPENOUTREACH_DATABASE_URL`. Never use `NEXT_PUBLIC_`
+for a credential. Status supports explicit `legacy` mode for a reviewed rollback
+or existing SQL when no gateway settings exist. Partial settings fail closed.
 
-Both consumers support explicit `legacy` mode for a reviewed rollback, or their
-existing SQL configuration when no gateway settings exist. Partial gateway
-settings, a bad origin/key, TLS/redirect errors and unavailable responses fail
-closed; there is no automatic SQL fallback and Social POSTs are not retried.
+Do not add gateway settings to Social Studio or remove its existing SQL URL.
+If the discarded candidate was installed on the Mac, inspect its actual release
+and use the gateway-only upgrade above. Remove only the obsolete
+`OUTREACH_GATEWAY_SOCIAL_KEY` and `OUTREACH_GATEWAY_SOCIAL_DATABASE_URL` from the
+new gateway configuration; this release ignores them and cannot enable that
+route. After verifying ownership and absence of users, retire any dedicated
+`openoutreach_gateway_social` login locally on the Mac. Do not revoke shared
+worker credentials or change queue rows. Never roll back to the discarded
+Social-enabled candidate (50d35d8). Old pinned instructions for that release are
+superseded by `docs/private-api-mac-handoff.md` on the current branch.
 
 Explicit relay mode never falls back to direct PostgreSQL. Invalid configuration,
 bad TLS, redirects or an unavailable gateway fail closed. POSTs are never retried
@@ -183,16 +183,14 @@ back the Vercel deployment while the old database route is still available.
 --expected-release <release> --origin` performs the read-only origin checks.
 Run again with the Vercel deployment URL and without `--origin` for the public
 Vercel path. The helper never queues an action or prints a credential.
-Use `--integrations slack social status` to require readiness for all consumers.
+Use `--integrations slack status` to require readiness for both consumers.
+The origin probe also requires the discarded Social queue route to return 404.
 
-The 2026-11-30 source audit found two more consumers to account for before
-lockdown: Social Studio reads/writes the two personal-post/repost queue tables,
-and Status Checker's optional collector reads email-only daemon heartbeats.
-Both now have scoped API implementations and matching consumer branches; live
-installation/cutover remains unverified. Status Checker's own monitoring
-database is separate on Neon. Demo Studio has no direct shared SQL connection.
-Verify Status Checker's live configuration and switch these consumers before the
-separate Tailscale/firewall lockdown. Keep local Mac console recovery throughout.
+Before database lockdown, account for Social Studio's local direct connection
+and Status Checker's optional heartbeat source. Only Status Checker retains a
+new gateway consumer adapter; live installation/cutover remains unverified.
+Its own monitoring database is separate on Neon. Demo Studio has no direct
+shared SQL connection. Keep local Mac console recovery throughout.
 
 ## Local tests
 
@@ -211,16 +209,20 @@ write tests are also required before production promotion.
 Set `GATEWAY_TEST_PG_BIN` to a directory containing `initdb`, `pg_ctl` and
 `postgres` to enable the SQL tests. They create and stop their own temporary
 loopback cluster with synthetic tables/credentials; they never accept a real DB
-URL. Set `GATEWAY_TEST_SOCIAL_REPO` and `GATEWAY_TEST_STATUS_REPO` to the matching
-consumer checkouts, with Node available, for actual JavaScript -> HTTP -> SQL
-tests. Without those prerequisites the corresponding tests explicitly skip.
+URL. Set `GATEWAY_TEST_STATUS_REPO` to the Status Checker checkout, with Node
+available, for its actual TypeScript client -> HTTP -> SQL test. Without those
+prerequisites the corresponding tests explicitly skip.
 
-Verified on Windows on 2026-11-30: 90 gateway tests passed with disposable
-PostgreSQL and both real consumer clients; 173 existing Slack tests passed
-(2 skipped, 7 unrelated database/model tests deselected). Social Studio's 50
-focused gateway/post/repost checks and production build passed; Status Checker's
-261 tests, type check and production build passed. The source bundle imports
-without application credentials. Social Studio's broader root suite did not
-complete cleanly on Windows, with failures outside these gateway changes; it is
-not reported as passing. These checks use synthetic data and do not verify the
+The earlier 90-test/three-consumer receipt applies only to discarded candidate
+50d35d8. The current suite verifies that Social queue requests return 404 even
+with former credentials, that setup creates no Social role, and that neither
+remaining DB role can insert personal-post/repost jobs. Status Checker and
+existing signed Slack checks remain required. Synthetic checks do not verify
 Mac installation, public TLS or Vercel production routing.
+
+After removing Social Studio, all 70 gateway tests passed against disposable
+PostgreSQL, including the real Status Checker client over HTTP. The existing
+Slack regression checks passed (173 passed, 2 skipped, 7 deselected). The new
+credential-free source bundle imports successfully and contains no Social
+handler. Social Studio's reverted branch is byte-for-byte equal to its main
+source; no application, sender or database runtime was changed by the revert.

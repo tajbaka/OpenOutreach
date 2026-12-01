@@ -1,7 +1,12 @@
 """Read only the existing email-runtime heartbeat signal, never outreach data."""
+from datetime import timezone
+
 import psycopg
 from psycopg.rows import dict_row
-from outreach_gateway.social import iso
+
+
+def iso(value):
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if value else None
 
 
 def handle(url):

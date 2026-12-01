@@ -15,11 +15,9 @@ SLACK_WRITE = {
     "linkedin_slackreplydraftjob": ("INSERT", "UPDATE"),
     "linkedin_linkedinfeedcomment": ("INSERT", "UPDATE"),
 }
-SOCIAL_READ = ("linkedin_linkedinrepost", "linkedin_linkedinpost")
-SOCIAL_WRITE = {table: ("INSERT", "UPDATE") for table in SOCIAL_READ}
-GRANTS = {"slack": (SLACK_READ, SLACK_WRITE), "social": (SOCIAL_READ, SOCIAL_WRITE),
+GRANTS = {"slack": (SLACK_READ, SLACK_WRITE),
           "status": (("linkedin_daemonheartbeat",), {})}
-DATABASE_VARS = {"slack": "DATABASE_URL", "social": "OUTREACH_GATEWAY_SOCIAL_DATABASE_URL",
+DATABASE_VARS = {"slack": "DATABASE_URL",
                  "status": "OUTREACH_GATEWAY_STATUS_DATABASE_URL"}
 
 
