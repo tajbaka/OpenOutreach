@@ -96,6 +96,12 @@ If a required file is missing, safely update the checkout before recreating it.
 > row IDs as merged into the company row, not completed; never recreate them.
 > Rank the grouped row by its leading eligible item without accelerating future
 > items. Verify all original items survive once and rerun the duplicate check.
+> Read the live header row first and locate every column by its exact header on
+> each run; the user rearranges columns, so never read or write by a remembered
+> letter, and stop if a required header is missing or duplicated.
+> Website resource requests (guide, template or other download forms) are out
+> of scope and create no item; website demo requests stay in. Archive existing
+> resource-request-only rows as excluded, not fulfilled, and do not recreate them.
 > Read the operator-owned `My status` column (resolved by header) for every row
 > and follow the runbook: `Done` archives the row's displayed open items as
 > operator marked done and removes the row, `Done 2` closes only that numbered

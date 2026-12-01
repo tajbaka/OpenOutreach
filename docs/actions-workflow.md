@@ -153,6 +153,20 @@ and existing business relationships. Exclude unsolicited vendor pitches,
 newsletters, bounces, out-of-office messages, routine system notices, and test
 leads. Check actual human messages even when Gmail categorizes them unexpectedly.
 
+**Website resource requests are out of scope; website demo requests are in**
+(user decision, 2026-12-01). A website form notification in which someone
+asks for a guide, template, checklist or other downloadable resource creates
+no Owe, Follow-up or Verify item, whether or not the resource exists, the
+requester is identified or the address matches a known contact. Do not add a
+"respond with availability" or "verify prior handling" task for it. A website
+demo request stays eligible under the normal rules. When one submission or
+person has both, keep only the demo item. This covers form submissions only:
+material a person asks for in a real email, LinkedIn or meeting conversation
+is still an Owe item. Archive any existing row or item that exists only
+because of a website resource request with decision
+`excluded: website resource request`, not fulfilled, with its IDs and Notes,
+and do not recreate it on later runs.
+
 ## Exclude closed accounts
 
 Before creating or retaining any Actions row, determine the current relationship
@@ -379,10 +393,10 @@ changes. Report unresolved identity or company collisions separately.
 ## Operator status column
 
 The user added a visible `My status` column on 2026-12-01 so a row can be
-marked by hand and the next run acts on it. It is the last column of the tab,
-after the hidden block, with a dropdown of `Done`, `In progress` and
+marked by hand and the next run acts on it. It sits directly after Status,
+with Notes beside it, and has a dropdown of `Done`, `In progress` and
 `Not relevant` that also accepts typed text. Resolve it by its exact header,
-never by letter or position. The column is operator-owned: read it for every
+never by letter or position; the user rearranges columns by hand. The column is operator-owned: read it for every
 row at the start of the review and again in the final preflight under the
 lock, and write it only to clear a mark this run has fully processed.
 
@@ -544,19 +558,23 @@ Actions is the former Followups tab, retaining its native sheet ID and stable
 UUIDs. The old generated Actions tab is backed up privately and removed. Never
 import its mechanical reminders as obligations without source review.
 
-The visible columns are: Action type, Person, Company, Relevant ICP,
-Next action, Status, Next review (Toronto), Last touch (Toronto), Context, LinkedIn,
-Email / meeting, Notes. Hidden columns are: Reviewed (Toronto), Followup ID,
-Contact identity, Evidence. One more visible, operator-owned column, `My status`,
-follows the hidden block; it was appended on 2026-12-01 so that no existing
-column moved. Resolve every column by its exact header. The historical hidden header `Followup ID` remains unchanged for identity
+The visible columns are, in the order the user set on 2026-12-01: Action type,
+Person, Company, Relevant ICP, Next action, Status, My status, Notes,
+Next review (Toronto), Last touch (Toronto), Context, LinkedIn, Email / meeting.
+Hidden columns are: Reviewed (Toronto), Followup ID, Contact identity, Evidence.
+`My status` and Notes are operator-owned. This order is a description, not a
+contract: the user moves columns by hand. On every run, read the live header
+row first and map each exact header to its current column; read and write
+every cell through that map, never through a remembered letter or index. Stop
+without writing if a required header is missing or appears twice. The historical hidden header `Followup ID` remains unchanged for identity
 continuity. These are sheet-specific stable UUIDs, not CRM
 Action IDs. Evidence holds source channel/mailbox, exact message/thread IDs,
 known addresses, original request/opened date, completion evidence, last meaningful
 touch, engagement signal, timing basis (promised/scheduled/suggested/conditional),
 and the basis for the decision. Preserve Notes by Followup ID. The 2026-10-23
 refinement repurposes the former Requested column as Action type and retains the
-original request date in Evidence; hidden columns stay in M:P. Keep Next action to
+original request date in Evidence; the hidden columns are the last four of the
+tab (N:Q since `My status` was added), still located by header. Keep Next action to
 one concrete sentence per numbered item (usually under 30 words) and Context to
 one or two short sentences per item explaining why/what already happened.
 Detailed history belongs in Evidence,
