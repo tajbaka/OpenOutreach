@@ -1,0 +1,4 @@
+interface:
+  display_name: "Boundera Demo Research"
+  short_description: "Trace demo sources and research incoming prospects"
+  default_prompt: "Use $boundera-demo-research to investigate this inbound demo, trace its booking source, and research the company, attendee roles, and current FedRAMP Marketplace status."

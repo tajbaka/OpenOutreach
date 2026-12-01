@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenOutreach Google Drive"
+  short_description: "Use repo Google auth for OpenOutreach Drive work"
+  default_prompt: "Use $openoutreach-google-drive to find this file through OpenOutreach’s Google authentication."

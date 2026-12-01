@@ -1,6 +1,6 @@
 ---
 name: openoutreach-google-sheets
-description: Read and update Google Sheets through OpenOutreach's existing Google API authentication. Use for requests such as "update XYZ sheet" or "add Xerox to Active Accounts", including the FedRampGPT CRM, Sales Motion and General ICP Messages workbooks. Verify changes through API readback without opening Sheets in a browser unless the user explicitly requests it.
+description: Read and update Google Sheets through OpenOutreach's existing Google API authentication. Use for requests such as "update XYZ sheet" or "add <Company> to Active Accounts", including the FedRampGPT CRM, Sales Motion and General ICP Messages workbooks. Verify changes through API readback without opening Sheets in a browser unless the user explicitly requests it.
 ---
 
 # OpenOutreach Google Sheets
@@ -37,8 +37,9 @@ tab identifies context; it does not select browser automation.
   their task-specific structure, evidence and review rules.
 - Resolve the workbook from its supplied URL/ID, existing configuration or the
   relevant specialized skill. Confirm its live title and ID. If a name remains
-  ambiguous, use available read-only API/connector discovery or ask for the
-  missing identifier. Do not open the browser to find it.
+  ambiguous, use repo-authenticated Drive discovery through
+  `../openoutreach-google-drive/SKILL.md` or ask for the missing identifier.
+  Do not use Codex-connected Drive accounts or open the browser to find it.
 - Report an actual authentication or access blocker. Do not silently use a
   different account, create a new login, broaden scopes or switch to browser
   editing. Honor an explicitly requested alternative route.
