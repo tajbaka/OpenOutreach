@@ -198,7 +198,7 @@ An AI review of the actual dated conversation makes the decision. There is no
 last-sender or keyword-only completion rule. Identify the specific question,
 requested material, introduction, scheduling response, or promise. Track distinct
 requests separately as logical items when they can have different outcomes;
-the contact-row rule below combines their display without combining outcomes.
+the company-row rule below combines their display without combining outcomes.
 
 Join channels only through verified identity: an exact Lead identity and its
 unambiguous email, or an address explicitly supplied in that person's message.
@@ -235,7 +235,7 @@ Keep three kinds of useful work, each with a specific outcome:
 
 Delivered material is complete even when a subsequent feedback check is useful.
 Record the delivery evidence, close the old obligation, and create one distinct
-follow-up item with its own stable ID and timing, inside the person's existing
+follow-up item with its own stable ID and timing, inside the company's existing
 row when present. Do not relabel the material as still owed, duplicate the same
 outcome, or treat a forwarded overview as a confirmed
 meeting or purchase. Acknowledgements can confirm receipt without answering a
@@ -297,37 +297,66 @@ requests in quoted email history with a new request. Preserve operator Notes and
 honor explicit instructions there, including handled/completed/deferred items;
 record them in the private receipt before removing a row so it does not reappear.
 
-## One row per verified person/contact
+## One row per verified company
 
-The user authorized contact consolidation on 2026-10-29. After reviewing item
-eligibility and completion, display one Actions row per verified person/contact
-identity. Combine multiple open items into numbered lines, not duplicate person
-rows. An existing explicitly identified participant group can stay together;
-never merge different people merely because a name, employer, referrer or shared
-mailbox overlaps. Join different identity keys only with verified cross-channel
-alias evidence. Hold ambiguous matches and conflicting account relationships.
+The user replaced the 2026-10-29 one-row-per-contact rule on 2026-11-30: work
+for the same company belongs in that company's existing row. After reviewing
+item eligibility and completion, display **one Actions row per verified
+company/account**. Combine every open item for that company into numbered
+lines, including items for different people there. Before adding any item,
+look for the company's existing row (by company identity, member contact
+identities and absorbed-row aliases) and add the item inside it. Never append
+a second row for a company that already has one.
 
-Keep every distinct item's outcome, original stable UUID/request key, evidence,
-type, status, date/basis, last touch, links and operator notes in an `action_items`
-array in hidden Evidence and in the private receipt. Number Next action, Action
-type, Status, Next review and Context consistently for multi-item rows. Other
-columns can share identical values; retain distinct links and meaningful notes
-without losing their item association. Keep each action sentence concise. A
-future or waiting item stays explicitly future/waiting even beside a Ready item;
-never collapse dates or mark the whole bundle complete from one response. Read
+A company match needs evidence, not a similar name. Use the exact manual
+Active Accounts row or CRM Account/Opportunity when one exists; otherwise the
+employer verified from the person's own message, signature, corporate email
+domain or exact Lead record. A free-mail or shared domain proves nothing.
+Keep parent, subsidiary, affiliate and similarly named companies separate
+unless the same account relationship is verified. A partner and the buyer it
+referred are different companies and keep separate rows. Two relationships
+with one company (for example purchased assessment work and a referral
+partnership) share its row as distinct items with their own outcomes.
+
+A row with no verified company stays one row per verified person/contact:
+blank, `Unverified`, placeholder and individual/independent rows are never
+grouped with each other. When a later review verifies that contact's company,
+move its items into the company row under the same archive rule. Hold an
+ambiguous company match or a conflicting account relationship for review.
+
+Grouping rows does not merge people. Each person keeps a separate verified
+identity; join one person's channels only with verified cross-channel alias
+evidence, and never treat a colleague's reply as another person's answer
+unless it actually resolves that specific item.
+
+Keep every distinct item's outcome, original stable UUID/request key, person
+and contact identity, evidence, type, status, date/basis, last touch, links
+and operator notes in an `action_items` array in hidden Evidence and in the
+private receipt. Number Next action, Action type, Status, Next review, Last
+touch and Context consistently for multi-item rows. When a row covers more
+than one person, start each numbered Next action with that person's name,
+list each person on a separate line in Person, and label Relevant ICP,
+LinkedIn and Email / meeting lines by person where they differ. Record the
+company identity, its basis and every member contact identity in hidden
+Evidence; the hidden Contact identity cell lists the member identities one
+per line, leading item's first. Keep each action sentence concise. A future or
+waiting item stays explicitly future/waiting even beside a Ready item; never
+collapse dates or mark the whole bundle complete from one response. Read
 native validation first; do not bypass a conflicting strict cell constraint.
 
 Keep the highest-priority existing row's Followup UUID as the canonical row ID
 on first consolidation, then keep that row ID stable across later item changes.
 Record all absorbed row IDs and preserve their full before-values/native notes
-in a private archive with decision `merged into contact row`, not fulfilled or
-excluded. Preserve operator Notes verbatim, combining nonidentical notes with
-item labels; preserve native cell notes outside the managed priority block.
-Store absorbed IDs as aliases so a later run adds/updates an item inside the
-canonical row instead of recreating a duplicate. Check item UUID/request key
-before adding work; do not recursively wrap an existing action_items bundle.
-Resolving one item leaves the other open items intact. Remove a contact row
-only after all items are resolved/excluded and their evidence is archived.
+in a private archive with decision `merged into company row`, not fulfilled or
+excluded. Earlier `merged into contact row` aliases stay valid. Preserve
+operator Notes verbatim, combining nonidentical notes with item labels;
+preserve native cell notes outside the managed priority block. Store absorbed
+IDs as aliases so a later run adds/updates an item inside the canonical row
+instead of recreating a duplicate. Check item UUID/request key before adding
+work; flatten absorbed bundles into one `action_items` list and do not
+recursively wrap an existing bundle. Resolving one item leaves the other open
+items intact. Remove a company row only after all items are resolved/excluded
+and their evidence is archived.
 
 Rank a grouped row by its most important eligible open item, preserving the
 other items' individual priority rationale and timing. Position each group at
@@ -341,9 +370,10 @@ preflight under the publisher lock, and does not claim a fresh full review.
 After saving all merged IDs/notes/evidence, delete only the absorbed native rows
 and extend the existing filter through the resulting data. API readback must
 prove that every original logical item survives exactly once, each verified
-identity has one row, all timings and operator data survive, and unrelated tabs
-are unchanged. Rerun the duplicate check after applying; a second consolidation
-pass should propose no changes. Report unresolved identity collisions separately.
+company has one row, each person without a verified company has one row, all
+timings and operator data survive, and unrelated tabs are unchanged. Rerun the
+duplicate check after applying; a second consolidation pass should propose no
+changes. Report unresolved identity or company collisions separately.
 
 ## Rank by contextual priority
 
@@ -391,7 +421,7 @@ higher-priority items. A commercially important future action can rank above a
 low-value Ready item; preserve its Planned/Waiting status and actual review date.
 Priority never makes a future meeting due today, changes a promise or authorizes
 sending. Distinct logical items may rank differently according to what they
-unblock and when they matter; a grouped contact row uses its leading item.
+unblock and when they matter; a grouped company row uses its leading item.
 
 Store rank, band, rationale, value/source/basis, recorded and contextual stage,
 confidence and review timestamp under `priority` in hidden Evidence and the
@@ -447,9 +477,9 @@ table. After adding or removing rows, extend the existing filter through the
 last reviewed row, preserving its criteria and sort settings. Apply readable
 row heights to appended rows consistent with the wrapped table. Verify hidden
 identity columns and frozen panes remain intact. Deduplicate logical items by
-verified contact plus specific request, then consolidate to one contact row.
-Remove only resolved/excluded items or absorbed rows archived under the explicit
-contact-consolidation rule; never clear or rebuild the whole workbook. Order the
+verified contact plus specific request, then consolidate to one row per
+verified company. Remove only resolved/excluded items or absorbed rows archived
+under the explicit company-row rule; never clear or rebuild the whole workbook. Order the
 full rows by the contextual priority review above, preserving stable IDs, operator Notes,
 cell notes outside the managed priority block, row heights and hidden fields.
 Keep status and date basis explicit so future work is not mistaken for something

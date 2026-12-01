@@ -72,11 +72,16 @@ If a required file is missing, safely update the checkout before recreating it.
 > all channels. Update only the existing Actions tab (formerly Followups), retain
 > its native sheet ID, hidden Followup IDs, operator Notes and formatting, and
 > include readable saved ICP labels or clearly marked suggestions.
-> Keep one row per verified person/contact: combine distinct open items as
-> numbered actions with matching per-item type/status/review date/context,
-> preserving all item UUIDs, evidence, links and operator notes in hidden
-> action_items. Never merge people by name/company alone. Keep one canonical row
-> UUID and archive absorbed row IDs as merged, not completed; never recreate them.
+> Keep one row per verified company/account: never add a new row for a company
+> that already has one. Put every open item for that company, including items
+> for different people there, inside its existing row as numbered actions with
+> matching per-item type/status/review date/last touch/context, naming the
+> person on each item. Preserve all item UUIDs, contact identities, evidence,
+> links and operator notes in hidden action_items. Match companies on verified
+> account evidence, never a similar name or shared mail domain; a row without a
+> verified company stays one row per verified person. People stay separate
+> identities inside the row. Keep one canonical row UUID and archive absorbed
+> row IDs as merged into the company row, not completed; never recreate them.
 > Rank the grouped row by its leading eligible item without accelerating future
 > items. Verify all original items survive once and rerun the duplicate check.
 > Save exact completion evidence before removing resolved rows. Recheck live rows/sources,
