@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cal.com availability and settings"
+  short_description: "Manage Cal.com availability through its API"
+  default_prompt: "Use $openoutreach-calcom to review my availability and apply the requested changes."
