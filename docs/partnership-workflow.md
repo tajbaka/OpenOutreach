@@ -7,7 +7,7 @@ eligible for People. A demo or sandbox does not establish a license purchase.
 
 Use the configured FedRampGPT workbook with the repo Google Sheets, Gmail and
 Granola skills. `Partnerships` is the current tracker; `Partner Referrals` is the
-attributed introduction log. The old Schellman and Prescient Security tabs in
+attributed introduction log. Older buyer-framework tabs of partner accounts in
 Sales Motions remain visible history: retain their IDs, complete contents and A2
 pointers. The user's later 2026-11-16 instruction supersedes the initial hiding:
 keep verified Partnership tabs visible at the far left after Template, restoring
@@ -28,13 +28,14 @@ partners Closed Won/Lost, or use the buyer Template for new partnership work.
 
 Partner Status and Active Accounts Stage remain operator-owned in routine
 reviews. Recommend a status change when warranted; do not make it automatically.
-Initial classification can be written on an explicit user request. Initial scope
-is Schellman, Prescient Security and the existing Samantha Cowan advisory-partner
-row, whose entity is unconfirmed. Do not treat Nylas as the referred buyer.
+Initial classification can be written on an explicit user request. The partner
+rows are the Active Accounts rows whose Stage is `Partnership`. Where a partner
+row's entity is unconfirmed, keep it as recorded and do not infer a referred
+buyer from a company the contact mentioned.
 
 Track referrals, seller enablement, joint marketing and collaboration separately
-from purchased services. Schellman's assessment of Boundera is service work,
-not Boundera revenue or a referral. Customer-reference support is not a sourced
+from purchased services. An assessor performing Boundera's own assessment is
+service work, not Boundera revenue or a referral. Customer-reference support is not a sourced
 lead. A future partner internal-use purchase requires a separate buyer opportunity.
 
 ## Trackers and evidence

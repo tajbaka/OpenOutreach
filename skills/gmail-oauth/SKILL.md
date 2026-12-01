@@ -15,7 +15,7 @@ select browser automation.
 
 - Use the OpenOutreach repository containing `gmail/auth.py`, `gmail/client.py`,
   and `.venv/bin/python`. On this machine it is
-  `/Users/admin/Desktop/Projects/OpenOutreach`; use it as the working directory
+  the OpenOutreach checkout root; use it as the working directory
   even when the conversation is attached to another project.
 - Read `gmail/auth.py` and the relevant `gmail/client.py` methods before use.
   Reuse `GmailClient(operator=...)` and its existing local token refresh. Do not

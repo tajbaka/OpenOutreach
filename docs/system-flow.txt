@@ -98,16 +98,16 @@ Default invocation runs the exact DB reconciliation/action path under rollback
 and performs zero Sheet writes:
 
   .venv/bin/python manage.py refresh_crm_v2 \
-    --manual-pin StackArmor \
-    --owner-override Ramp=Arian \
-    --owner-override StackArmor=Arian
+    --manual-pin <Company> \
+    --owner-override <Company>=Arian \
+    --owner-override <OtherCompany>=Arian
 
 After the reviewed first cutover, scheduled publication is:
 
   .venv/bin/python manage.py refresh_crm_v2 --apply --routine \
-    --manual-pin StackArmor \
-    --owner-override Ramp=Arian \
-    --owner-override StackArmor=Arian
+    --manual-pin <Company> \
+    --owner-override <Company>=Arian \
+    --owner-override <OtherCompany>=Arian
 
 One run:
   1. acquires the nonblocking CRM lock;
@@ -184,9 +184,9 @@ The wrapper runs, in order:
 
   .venv\Scripts\python.exe manage.py sync_crm_v2_context --apply
   .venv\Scripts\python.exe manage.py refresh_crm_v2 --apply --routine \
-    --manual-pin StackArmor \
-    --owner-override Ramp=Arian \
-    --owner-override StackArmor=Arian
+    --manual-pin <Company> \
+    --owner-override <Company>=Arian \
+    --owner-override <OtherCompany>=Arian
 
 and logs run/phase markers to:
 

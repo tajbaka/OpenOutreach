@@ -152,14 +152,14 @@ The daily workflow then uses:
 
 ```bash
 .venv/bin/python manage.py refresh_crm_v2 \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 
 .venv/bin/python manage.py refresh_crm_v2 --apply --routine \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 
 .venv/bin/python manage.py sync_active_account_people --apply
 .venv/bin/python manage.py sync_linkedin_pending --apply
@@ -196,7 +196,8 @@ The filename preserves the deployed task identity, but the wrapper now runs:
 
 ```text
 .venv\Scripts\python.exe manage.py sync_crm_v2_context --apply
-.venv\Scripts\python.exe manage.py refresh_crm_v2 --apply --routine --manual-pin StackArmor --owner-override Ramp=Arian --owner-override StackArmor=Arian
+.venv\Scripts\python.exe manage.py sync_active_account_people --apply
+.venv\Scripts\python.exe manage.py sync_linkedin_pending --apply
 ```
 
 It logs to `data\logs\crm_v2_task.log`. Each run has a unique run ID and must

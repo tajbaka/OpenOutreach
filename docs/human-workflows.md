@@ -61,18 +61,18 @@ Preview current DB/Sheet effects with the deployment's persistent inputs:
 
 ```bash
 .venv/bin/python manage.py refresh_crm_v2 \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 ```
 
 After cutover, publish through routine mode:
 
 ```bash
 .venv/bin/python manage.py refresh_crm_v2 --apply --routine \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 ```
 
 Conflicts, invalid edits, ambiguous identities, missing owners, and missing

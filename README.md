@@ -216,15 +216,15 @@ pytest -k test_name                # single test
 # Refresh stored context, then inspect the canonical CRM plan
 .venv/bin/python manage.py sync_crm_v2_context --apply
 .venv/bin/python manage.py refresh_crm_v2 \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 
 # Post-cutover routine publication
 .venv/bin/python manage.py refresh_crm_v2 --apply --routine \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 
 # Deprecated legacy People publisher diagnostic
 .venv/bin/python manage.py sync_sheets --dry-run

@@ -18,18 +18,18 @@ Refresh stored context, then review the CRM v2 plan:
 ```bash
 .venv/bin/python manage.py sync_crm_v2_context --apply
 .venv/bin/python manage.py refresh_crm_v2 \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 ```
 
 After approval, apply the CRM refresh:
 
 ```bash
 .venv/bin/python manage.py refresh_crm_v2 --apply --routine \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 ```
 
 Export only explicitly owned daily Actions:

@@ -11,11 +11,11 @@ description: Read Boundera PostHog analytics, referrers, campaign UTMs, visitor 
   are already available. No Django setup is required for PostHog reads.
 - For data retrieval, use `POSTHOG_PERSONAL_KEY` from OpenOutreach's repo-root
   `.env`. The user authorized a local copy on 2026-10-19. The original remains in
-  `/Users/admin/Desktop/Projects/Boundera-website/.env.local`; use that same-account
+  `../Boundera-website/.env.local` (the sibling website checkout); use that same-account
   fallback only if the local value is absent, not to bypass an authentication failure.
 - For requested dashboard or insight creation and updates, use
   `POSTHOG_PERSONAL_WRITE_KEY` from
-  `/Users/admin/Desktop/Projects/Boundera-website/.env.local`, where the user saved
+  `../Boundera-website/.env.local` (the sibling website checkout), where the user saved
   it. Do not look for the previously proposed `POSTHOG_DASHBOARD_KEY` name.
 - Choose the key by the operation, not the HTTP method: a POST to `/query/`
   that retrieves data still uses `POSTHOG_PERSONAL_KEY`. In a dashboard task,
@@ -45,7 +45,7 @@ import requests
 credential_file = Path('.env')  # Run from the OpenOutreach repo root.
 key = dotenv_values(credential_file).get('POSTHOG_PERSONAL_KEY')
 if not key:
-    credential_file = Path('/Users/admin/Desktop/Projects/Boundera-website/.env.local')
+    credential_file = Path('../Boundera-website/.env.local')
     key = dotenv_values(credential_file).get('POSTHOG_PERSONAL_KEY')
 if not key:
     raise SystemExit('PostHog personal key is missing from the configured file.')

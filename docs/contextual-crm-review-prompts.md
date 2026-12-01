@@ -101,6 +101,11 @@ If a required file is missing, safely update the checkout before recreating it.
 > letter, and stop if a required header is missing or duplicated.
 > Next review, Last touch and Email / meeting are hidden by the user but still
 > maintained: keep filling them and never change which columns are hidden.
+> Exclude vendor relationships: decide from the evidence who is selling to whom,
+> and create no item for a company or person selling to Boundera, however engaged
+> the conversation (replies, calls, demos, quotes). Remove existing vendor rows
+> as `excluded: vendor relationship`, not fulfilled, and do not recreate them;
+> never keep one as unqualified or low priority. Keep no vendor name list.
 > Website resource requests (guide, template or other download forms) are out
 > of scope and create no item; website demo requests stay in. Archive existing
 > resource-request-only rows as excluded, not fulfilled, and do not recreate them.

@@ -22,13 +22,13 @@ Run and review the default no-write CRM plan, then apply it:
 ```bash
 .venv/bin/python manage.py sync_crm_v2_context --apply
 .venv/bin/python manage.py refresh_crm_v2 \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 .venv/bin/python manage.py refresh_crm_v2 --apply --routine \
-  --manual-pin StackArmor \
-  --owner-override Ramp=Arian \
-  --owner-override StackArmor=Arian
+  --manual-pin <Company> \
+  --owner-override <Company>=Arian \
+  --owner-override <OtherCompany>=Arian
 ```
 
 Do not draft from a queue whose refresh reported conflicts, invalid human

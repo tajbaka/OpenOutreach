@@ -48,7 +48,7 @@ do not revive stale sales tasks or invent follow-up dates to fill the cell.
 Operator Notes and explicit handled/deferred decisions outrank mechanical aging.
 For Stage `Partnership`, follow `docs/partnership-workflow.md`: focus the next
 move on actual introductions, enablement, joint work and partner dependencies.
-Keep a partner's service work (such as Schellman assessing Boundera) distinct.
+Keep a partner's service work (such as an assessor performing Boundera's own assessment) distinct.
 Do not infer buyer evaluation, pilot, procurement, close probability or revenue
 from a partner sandbox or expected referral volume. The partnership tracker is
 a context pointer; verify underlying sources. Partners remain included here and

@@ -128,8 +128,8 @@ for review.
 
 Every preview, first cutover, and routine refresh must preserve these checks:
 
-- Ramp is admitted from Sales Motion/Gmail/meeting evidence.
-- StackArmor can remain sales-relevant while database suppression blocks outreach.
+- an account with Sales Motion, Gmail or meeting evidence is admitted.
+- an account can remain sales-relevant while database suppression blocks its outreach.
 - one-sided LinkedIn history is absent from Active Accounts.
 - every active row has a deterministic admission reason.
 - every action has one owner, one opportunity, and one target contact.

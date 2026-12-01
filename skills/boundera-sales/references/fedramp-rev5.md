@@ -78,6 +78,14 @@ stating exact applicability. Never say that traditional SSP/SAP/SAR/POA&M
 workflows have already disappeared for every provider, and never say they will
 remain the only Rev5 artifact model.
 
+VDR/VER for already-certified Rev5 providers (checked on fedramp.gov on
+2026-11-10 and 2026-10-29; recheck before quoting): the ongoing VDR/VER
+adoption date is December 7, 2026, a corrective action plan is required if they
+are not adopted by then, and the grace period ends March 7, 2027. Do not
+present December 7 as immediate revocation or March 7 as an unconditional
+deferral. The CMU, IEC and SCN rules have January 1, 2027 adoption milestones
+with their own grace periods.
+
 ## Rev5 and 20x Comparisons
 
 Safe distinction:

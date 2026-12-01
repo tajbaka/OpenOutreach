@@ -28,3 +28,8 @@ artifacts/
 outputs/
 /custom_media/
 /:memory:.ses
+
+# Local-only agent and editor state
+.claude/worktrees/
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
