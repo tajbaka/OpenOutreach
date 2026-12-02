@@ -165,7 +165,7 @@ person has both, keep only the demo item. This covers form submissions only:
 material a person asks for in a real email, LinkedIn or meeting conversation
 is still an Owe item. Archive any existing row or item that exists only
 because of a website resource request with decision
-`excluded: website resource request`, not fulfilled, with its IDs and Notes,
+`excluded: website resource request`, not fulfilled, with its IDs and operator notes,
 and do not recreate it on later runs.
 
 ## Exclude closed accounts
@@ -234,7 +234,7 @@ service purchase itself is not an Actions item and is recorded as service work
 in the Partnerships tracker under `docs/partnership-workflow.md`.
 
 Archive each existing vendor row or item with decision `excluded: vendor
-relationship`, its IDs, Notes and the evidence for the direction, not as
+relationship`, its IDs, operator notes and the evidence for the direction, not as
 fulfilled, and remove it. Check prior receipts for that decision before adding
 work so the same vendor relationship is not recreated on a later run. Do not
 keep a list of vendor names in this repository; the decision comes from each
@@ -341,10 +341,10 @@ never remove an open item solely because it aged past discovery.
 
 Use Toronto dates, including the year. Separate suggested dates from actual promises;
 do not invent an agreement, assume a meeting happened, or confuse
-requests in quoted email history with a new request. Preserve operator Notes and
-honor explicit instructions there, including handled/completed/deferred items;
+requests in quoted email history with a new request. Preserve operator notes (a user-written
+Context and user text in the Context cell note) and honor explicit instructions there, including handled/completed/deferred items;
 record them in the private receipt before removing a row so it does not reappear.
-The `My status` column below is the structured way to give the same instruction.
+A user-set Status (below) is the structured way to give the same instruction.
 
 ## One row per verified company
 
@@ -398,7 +398,7 @@ on first consolidation, then keep that row ID stable across later item changes.
 Record all absorbed row IDs and preserve their full before-values/native notes
 in a private archive with decision `merged into company row`, not fulfilled or
 excluded. Earlier `merged into contact row` aliases stay valid. Preserve
-operator Notes verbatim, combining nonidentical notes with item labels;
+operator notes verbatim, combining nonidentical notes with item labels;
 preserve native cell notes outside the managed priority block. Store absorbed
 IDs as aliases so a later run adds/updates an item inside the canonical row
 instead of recreating a duplicate. Check item UUID/request key before adding
@@ -424,58 +424,118 @@ timings and operator data survive, and unrelated tabs are unchanged. Rerun the
 duplicate check after applying; a second consolidation pass should propose no
 changes. Report unresolved identity or company collisions separately.
 
-## Operator status column
+## Priority, Status and Context: automatic unless the user overrides them
 
-The user added a visible `My status` column on 2026-12-01 so a row can be
-marked by hand and the next run acts on it. It sits directly after Status,
-with Notes beside it, and has a dropdown of `Done`, `In progress` and
-`Not relevant` that also accepts typed text. Resolve it by its exact header,
-never by letter or position; the user rearranges columns by hand. The column is operator-owned: read it for every
-row at the start of the review and again in the final preflight under the
-lock, and write it only to clear a mark this run has fully processed.
+User decision, 2026-12-01: Priority, Status and Context are each one column
+that the review fills automatically and the user may overwrite by hand. A
+value the user typed wins and the review keeps it; typing `Auto` hands the
+cell back. This replaced the separate `My status` and Notes columns, which
+were removed the same day (the one Notes value was moved into the Context
+cell's native note). A saved prompt that still names `My status` or Notes is
+superseded by this section.
 
-A mark is the operator's decision about the items displayed in that row when
-the run reads it. It is not evidence that a message was sent or of what was
-said, so never record a marked item as fulfilled by a source, use it to
-resolve another row, or change Active Accounts, CRM records or stages from it.
-Closed-account exclusion and item eligibility are still decided from evidence.
+**How the review tells them apart.** Every time the review writes one of these
+cells it records the exact text it wrote in hidden Evidence under
+`display_baseline` (`priority`, `status`, `context`, with the run time). On
+the next run, for each of the three cells:
 
-- **`Done`:** every open item displayed in the row is handled. Archive each
-  item privately with decision `operator marked done`, the Toronto date the
-  mark was read, its UUID/request key, before-values, Notes and the mark, then
-  remove the row. Do not recreate those items from the same evidence on later
-  runs; check item UUIDs, request keys and aliases in prior receipts first.
-- **`Done 2` or `Done 1, 3`:** only those numbered items, by the numbering
-  displayed when the mark was read. Archive them the same way, keep the other
-  items, renumber, and clear the cell because the numbers have changed. Record
-  the original numbers with their item UUIDs. If a number matches no displayed
-  item, change nothing in that row, leave the mark and report a hold.
-- **`In progress`:** keep the row, its items, dates and rank. Do not add a
-  duplicate reminder or escalate the item because time passed. Leave the mark
-  in place. If the sources now show an item complete, resolve it normally; when
-  that empties the row, remove the row with its mark archived.
-- **`Not relevant`** (or `Not relevant 2`): archive the items with decision
-  `operator dismissed`, not fulfilled, and remove them. Do not recreate them
-  from the same evidence. This is not a Closed Lost decision for the account.
-- **Blank:** no instruction.
-- **Any other text:** preserve it, treat it as a note, report it as a hold and
-  never guess its meaning.
+- the live value equals the baseline: the review owns it and writes the newly
+  computed value;
+- the live value is `Auto` (any case), or blank: hand back; write the newly
+  computed value, clear the manual marker and record the hand-back;
+- anything else: the user's value. Keep it exactly, do not rewrite it, store
+  it under `manual` in Evidence with the Toronto date it was first seen, and
+  keep computing the automatic value privately under `auto_current`, so a
+  hand-back shows a fresh value at once.
 
-A mark covers only what was displayed. An item this run first discovers, such
-as a new request the contact sent after the previous review, is not covered:
-keep it as a new item for that company even when the row was marked `Done`,
-and clear the processed mark so it does not apply to the new item.
+A row with no `display_baseline` (one added before this rule, or by an older
+runner) treats its current values as automatic. Never guess that a value is
+manual from its wording alone. Mark each overridden cell with a native note
+`Set by you on <date>. Type Auto to hand it back to the review.`; for Context,
+put that line at the top of the managed block in the existing note. Remove the
+line on hand-back. Read all three cells at the start of the run and again in
+the final preflight under the lock; if a cell changed in between, leave that
+row unchanged in this run and handle the newer value on the next one. In
+preview mode, list each override and its effect without writing. Record every
+override, hand-back and processed status in the receipt with row and item IDs.
 
-Apply each row's mark to that row's own items before any company
-consolidation, so a mark never spreads to items absorbed from another row.
-Sorting, consolidation and removal move or delete complete native rows, so a
-mark always travels with its row; never rewrite the visible columns in a new
-order beneath a stationary `My status` cell. A mark does not change rank.
+### Priority
 
-If a cell differs between the first read and the final preflight, leave that
-row unchanged in this run and process the newer value on the next one. In
-preview mode, list each mark and its proposed effect without clearing it.
-Record every processed mark, its row ID and affected item IDs in the receipt.
+`High`, `Medium` or `Low`, with a dropdown that also offers `Auto`. It is the
+first sort key: every High row sorts above every Medium row, and every Medium
+row above every Low row. The automatic value follows the fixed ranking below,
+so automatic rows sort exactly as that ranking says:
+
+- **High:** buyer rows at Evaluation, Sandbox/Pilot, Commercial or
+  Procurement/Legal.
+- **Medium:** buyer rows at Prospecting, Discovery or Demo Planning.
+- **Low:** potential-partner and unqualified rows.
+
+A user value moves the row into that tier; inside a tier, rows keep the
+ranking order (group, then stage, then judgment), so a partner row set to
+High sorts below the High buyer rows. Priority never makes future work due
+today, changes a promise or authorizes a send. The urgency of the leading
+action is shown through Status and Next review, not through Priority.
+
+### Status
+
+The review writes `Ready`, `Planned`, `Waiting on contact`, `Needs review` or
+`Overdue promise`, numbered per item in a multi-item row. The cell has no
+dropdown, because numbered values would show as invalid entries; the user types.
+Read a numbered cell line by line against the baseline: a changed line applies
+to that item only. A cell that is no longer in numbered form applies to the
+whole row, and `Done 2` or `Done 1, 3` / `Not relevant 2` select items by the
+numbering displayed when the value was read. If a number matches no displayed
+item, change nothing in that row and report a hold.
+
+A status the user sets is the operator's decision about the items displayed
+when the run reads it. It is not evidence that a message was sent or of what
+was said, so never record an item as fulfilled by a source because of it, use
+it to resolve another row, or change Active Accounts, CRM records or stages
+from it. Closed-account exclusion and item eligibility are still decided from
+evidence.
+
+- **`Done`:** the item is handled. Archive it privately with decision
+  `operator marked done`, the Toronto date the value was read, its UUID or
+  request key, the before-values and the status, then remove it; remove the
+  row when it has no open item left. Do not recreate it from the same evidence
+  on later runs; check item UUIDs, request keys and aliases in prior receipts
+  first. After removing some items, renumber the rest and write their
+  automatic statuses with a new baseline.
+- **`Not relevant`:** archive the item with decision `operator dismissed`, not
+  fulfilled, and remove it the same way. This is not a Closed Lost decision.
+- **`In progress`:** keep the item, its dates and rank. Do not add a duplicate
+  reminder or escalate it because time passed. Leave the value in place. If
+  the sources show the item complete, resolve it normally.
+- **Any other text, including one of the automatic words:** keep it as the
+  user's status. Do not interpret it as completion or as an instruction beyond
+  holding that status.
+- **`Auto` or blank:** hand back.
+
+A status covers only what was displayed. An item this run first discovers,
+such as a new request the contact sent after the previous review, is not
+covered: add it as a new item with its own automatic status, even in a row
+the user marked `Done`. Apply each row's statuses to its own items before any
+company consolidation, so a status never spreads to items absorbed from
+another row.
+
+### Context
+
+The review writes one or two short sentences per item. If the user edits the
+cell (adds a sentence, rewrites it or replaces it), the whole cell is theirs:
+keep it verbatim, read it as operator notes and honor explicit instructions in
+it (handled, deferred, remind me later), but never treat it as source evidence.
+Keep the review's own context in Evidence under `auto_current`. When an item
+is added to or removed from a row whose Context is the user's, leave the text
+as it is and report the row so the user can hand it back. A user who wants to
+add a remark while keeping automatic context can add it to the Context cell's
+native note, outside the managed block; the review reads that text as operator
+notes too and never rewrites it.
+
+Sorting, consolidation and removal move or delete complete native rows, so
+user values always travel with their row. When rows are consolidated, keep a
+user value only when it applies unchanged to the surviving row, otherwise
+archive it with the absorbed row and report it.
 
 ## Rank buyers first, then by stage
 
@@ -553,12 +613,11 @@ an earlier key.
   engaged deals just because it is older, or discard an unknown-value lead solely
   because its value is missing.
 
-Use a concise ordinal rank that follows this order exactly. The
-High/Medium/Low band is a separate judgment of how much the row's leading
-action matters now; it does not move a row. An elapsed promise to a potential
-partner therefore stays below the buyer rows and shows its urgency through
-Status, the one urgency signal still visible, and through its band and Next
-review in the hidden columns.
+Use a concise ordinal rank that follows this order exactly, then apply the
+visible Priority tiers above: a user-set Priority moves its row into that tier,
+and the rows inside each tier keep this order. An elapsed promise to a
+potential partner therefore stays below the buyer rows and shows its urgency
+through Status and the hidden Next review.
 Explain the main reason and material uncertainty for higher-priority items. A
 later-stage buyer's future action ranks above an earlier-stage buyer's Ready
 item; preserve its Planned/Waiting status and actual review date.
@@ -567,17 +626,17 @@ sending. Distinct logical items may rank differently according to what they
 unblock and when they matter; a grouped company row takes the best relationship
 group and latest buyer stage among its open items, then its leading item.
 
-Store rank, band, relationship group and its basis, the stage used and whether
-it is recorded or contextual, rationale, value/source/basis,
-confidence and review timestamp under `priority` in hidden Evidence and the
-private receipt. Add a short priority explanation in a managed block in the
-Context cell's native note, preserving all existing operator note text outside
-that block; this avoids adding more visible columns. Reassess on each review,
+Store rank, automatic tier, any user tier, relationship group and its basis,
+the stage used and whether it is recorded or contextual, rationale,
+value/source/basis, confidence and review timestamp under `priority` in hidden
+Evidence and the private receipt. Add a short priority explanation in a
+managed block in the Context cell's native note, preserving all existing
+operator note text outside that block. Reassess on each review,
 but retain previous order for materially tied rows in the same group and stage
 to avoid daily reshuffling.
 Use actual time pressure and then existing stable order to break ties, not an
 alphabetical company sort. Apply the ordering to whole rows, including hidden
-IDs, Notes and native formatting; never sort only the visible columns.
+IDs, user values, cell notes and native formatting; never sort only the visible columns.
 
 ## ICP and sheet contract
 
@@ -594,16 +653,18 @@ Actions is the former Followups tab, retaining its native sheet ID and stable
 UUIDs. The old generated Actions tab is backed up privately and removed. Never
 import its mechanical reminders as obligations without source review.
 
-The columns are, in the order the user set on 2026-12-01: Action type,
-Person, Company, Relevant ICP, Next action, Status, My status, Notes,
-Next review (Toronto), Last touch (Toronto), Context, LinkedIn, Email / meeting,
+The columns are, in the order set on 2026-12-01: Action type, Person,
+Company, Relevant ICP, Next action, Priority, Status, Context,
+Next review (Toronto), Last touch (Toronto), LinkedIn, Email / meeting,
 Reviewed (Toronto), Followup ID, Contact identity, Evidence. The last four are
 hidden system columns. The user also hid Next review, Last touch and
 Email / meeting on 2026-12-01. A hidden column is still part of the contract:
 keep filling and updating all of them exactly as before, including per-item
 numbering, dates and source links. Never hide, unhide, move, resize or delete
-a column; preserve each column's hidden state as found.
-`My status` and Notes are operator-owned. This order is a description, not a
+a column; preserve each column's hidden state as found. Give every appended
+row the same Priority dropdown (`High`, `Medium`, `Low`, `Auto`) as the rows
+above it. Priority, Status and Context follow the override rules above; every
+other visible column is written by the review. This order is a description, not a
 contract: the user moves columns by hand. On every run, read the live header
 row first and map each exact header to its current column; read and write
 every cell through that map, never through a remembered letter or index. Stop
@@ -612,7 +673,7 @@ continuity. These are sheet-specific stable UUIDs, not CRM
 Action IDs. Evidence holds source channel/mailbox, exact message/thread IDs,
 known addresses, original request/opened date, completion evidence, last meaningful
 touch, engagement signal, timing basis (promised/scheduled/suggested/conditional),
-and the basis for the decision. Preserve Notes by Followup ID. The 2026-10-23
+and the basis for the decision. Preserve user values and cell notes by Followup ID. The 2026-10-23
 refinement repurposes the former Requested column as Action type and retains the
 original request date in Evidence; hidden columns are located by header like
 every other column. Keep Next action to

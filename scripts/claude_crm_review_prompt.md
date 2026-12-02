@@ -69,7 +69,7 @@ publisher lock for writes and do not advance any watermark.
 ### MODE: APPLY
 
 Make only the precise writes the workflow docs authorize: the existing Actions tab
-(sheet ID 1777950751, preserving hidden Followup IDs and operator Notes) and
+(sheet ID 1777950751, preserving hidden Followup IDs, user-set Priority/Status/Context and cell notes) and
 changed Next step cells in Active Accounts, its authorized complete-row Stage
 sort, and its 84-pixel minimum account-row height. Exclude headers and empty
 rows from height changes; verify each account height is max(before height, 84)

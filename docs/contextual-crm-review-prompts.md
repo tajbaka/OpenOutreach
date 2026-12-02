@@ -47,7 +47,7 @@ If a required file is missing, safely update the checkout before recreating it.
 > from explicit user direction, recorded stages and clear dated LinkedIn/email/
 > meeting context, including companies outside Active Accounts or with stale
 > stages. Verify the account and relationship, check later reopening evidence,
-> and record the closure basis. Archive excluded rows with their Notes/IDs;
+> and record the closure basis. Archive excluded rows with their operator notes/IDs;
 > exclusion does not mean their obligations were fulfilled. Do not regenerate
 > customer-support or nurture actions for closed accounts or change account/CRM
 > stages. Hold ambiguous closure matches for review.
@@ -82,7 +82,7 @@ If a required file is missing, safely update the checkout before recreating it.
 > order for ties. Highest priority does not automatically mean contact today.
 > Join verified identities and reconcile specific requests chronologically across
 > all channels. Update only the existing Actions tab (formerly Followups), retain
-> its native sheet ID, hidden Followup IDs, operator Notes and formatting, and
+> its native sheet ID, hidden Followup IDs, user-set values, cell notes and formatting, and
 > include readable saved ICP labels or clearly marked suggestions.
 > Keep one row per verified company/account: never add a new row for a company
 > that already has one. Put every open item for that company, including items
@@ -109,15 +109,23 @@ If a required file is missing, safely update the checkout before recreating it.
 > Website resource requests (guide, template or other download forms) are out
 > of scope and create no item; website demo requests stay in. Archive existing
 > resource-request-only rows as excluded, not fulfilled, and do not recreate them.
-> Read the operator-owned `My status` column (resolved by header) for every row
-> and follow the runbook: `Done` archives the row's displayed open items as
-> operator marked done and removes the row, `Done 2` closes only that numbered
-> item, `In progress` keeps the row without extra reminders, and `Not relevant`
-> archives as operator dismissed. Never recreate those items from the same
-> evidence, and never treat a mark as evidence of a sent message. Items first
-> discovered in this run are not covered by an older mark. Clear only a mark
-> this run fully processed, hold unrecognized text, and skip a row whose mark
-> changed during the run. Move complete native rows so marks stay with them.
+> Priority, Status and Context are each filled automatically unless the user
+> overwrote them; follow the runbook's override section. Compare each cell with
+> the value this review last wrote (hidden Evidence `display_baseline`): equal
+> means automatic and is refreshed, `Auto` or blank hands it back, anything else
+> is the user's and is kept exactly while the automatic value is kept privately.
+> Priority is High/Medium/Low and is the first sort key; the automatic tier is
+> High for buyers at Evaluation or later, Medium for other buyers, Low for
+> partners and unqualified rows, and the ranking order applies inside a tier.
+> In Status, `Done` archives the item as operator marked done and removes it,
+> `Done 2` or a changed numbered line applies to that item only, `In progress`
+> keeps it without extra reminders, `Not relevant` archives it as operator
+> dismissed; other text is kept as the user's status. Never recreate those items
+> from the same evidence and never treat a user value as evidence of a sent
+> message; items first discovered in this run are not covered by an older value.
+> A user-written Context is operator notes: keep it verbatim and honor explicit
+> instructions in it. The old `My status` and Notes columns no longer exist.
+> Skip a row whose cells changed during the run and move complete native rows.
 > Save exact completion evidence before removing resolved rows. Recheck live rows/sources,
 > take the publisher lock for final writes, and verify by API readback. Report
 > meaningful changes, newly actionable follow-ups and incomplete coverage. No sends, drafts, CRM mutations,
