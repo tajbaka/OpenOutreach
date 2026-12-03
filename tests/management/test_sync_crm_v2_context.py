@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
 from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import OperationalError
 from django.utils import timezone
+from psycopg.errors import ConnectionTimeout, InvalidPassword
 
 from crm.models import Lead, Meeting, MeetingNote, MeetingNoteSyncState
 from linkedin.management.commands import sync_crm_v2_context as command_module
@@ -206,3 +210,126 @@ def test_scheduled_context_skips_gemini_and_preserves_historical_notes(
         for model, row in ((Meeting, meeting), (MeetingNote, note), (MeetingNoteSyncState, state))
     ]
     assert after == before
+
+
+def _startup_error(cause):
+    error = OperationalError("private connection details")
+    error.__cause__ = cause
+    return error
+
+
+@pytest.fixture
+def startup_pipeline(monkeypatch):
+    events = []
+    database = Mock()
+    monkeypatch.setattr(command_module, "connection", database)
+    sleep = Mock()
+    monkeypatch.setattr("time.sleep", sleep)
+
+    def gmail(**_kwargs):
+        # Model the first lead lookup: Django connects if startup has not yet
+        # established a connection. A failure here must never replay ingestion.
+        database.ensure_connection()
+        events.append("gmail")
+        return {"status": "refreshed"}
+
+    gmail_phase = Mock(side_effect=gmail)
+    candidates = Mock(side_effect=lambda: events.append("candidates") or [])
+    email_first = Mock(
+        side_effect=lambda *_args, **_kwargs: events.append("email_first")
+        or Mock(
+            input_candidates=0, created_lead_ids=[],
+            counts=lambda: {}, issue_counts=lambda: {},
+        )
+    )
+    granola = Mock(
+        side_effect=lambda **_kwargs: events.append("granola")
+        or {"status": "success"}
+    )
+    monkeypatch.setattr(command_module, "_run_gmail_context", gmail_phase)
+    monkeypatch.setattr(command_module, "_private_discovery_candidates", candidates)
+    monkeypatch.setattr(command_module, "apply_email_first_leads", email_first)
+    monkeypatch.setattr(command_module, "dry_run_email_first_leads", email_first)
+    monkeypatch.setattr(command_module, "_sync_granola", granola)
+    return database, sleep, events, (gmail_phase, candidates, email_first, granola)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("timeouts", [0, 1, 2])
+def test_startup_timeouts_recover_before_running_each_phase_once(
+    startup_pipeline, capsys, apply, timeouts,
+):
+    database, sleep, events, phases = startup_pipeline
+    database.ensure_connection.side_effect = [
+        _startup_error(ConnectionTimeout("private timeout details")),
+    ] * timeouts + [
+        None,
+        None,  # The first lead lookup uses the established connection.
+    ]
+
+    call_command("sync_crm_v2_context", apply=apply)
+
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    assert report["database"] == {"status": "ready", "attempts": timeouts + 1}
+    assert events == ["gmail", "candidates", "email_first", "granola"]
+    assert all(phase.call_count == 1 for phase in phases)
+    assert [call.args for call in sleep.call_args_list] == [(5,), (15,)][:timeouts]
+    assert output.err.count("connection timed out") == timeouts
+    assert "private" not in output.out + output.err
+
+
+def test_startup_timeout_exhaustion_blocks_all_ingestion(startup_pipeline, capsys):
+    database, sleep, events, phases = startup_pipeline
+    database.ensure_connection.side_effect = _startup_error(
+        ConnectionTimeout("private timeout details")
+    )
+
+    with pytest.raises(CommandError, match="after 3 attempts") as caught:
+        call_command("sync_crm_v2_context", apply=True)
+
+    assert database.ensure_connection.call_count == 3
+    assert sleep.call_count == 2
+    assert events == []
+    assert all(phase.call_count == 0 for phase in phases)
+    output = capsys.readouterr()
+    assert output.out == ""  # No success/source-coverage report.
+    assert "private" not in str(caught.value) + output.err
+
+
+@pytest.mark.parametrize("error", [
+    _startup_error(InvalidPassword("private authentication details")),
+    OperationalError("connection timeout expired"),  # Text alone is not proof.
+    ValueError("unexpected failure"),
+])
+def test_startup_does_not_retry_other_errors(startup_pipeline, error):
+    database, sleep, events, phases = startup_pipeline
+    database.ensure_connection.side_effect = error
+
+    with pytest.raises(type(error)) as caught:
+        call_command("sync_crm_v2_context", apply=True)
+
+    assert caught.value is error
+    assert database.ensure_connection.call_count == 1
+    sleep.assert_not_called()
+    assert events == []
+    assert all(phase.call_count == 0 for phase in phases)
+
+
+@pytest.mark.parametrize("failed_phase", range(4))
+def test_timeout_after_startup_never_replays_ingestion(
+    startup_pipeline, capsys, failed_phase,
+):
+    database, sleep, _events, phases = startup_pipeline
+    error = _startup_error(ConnectionTimeout("private timeout details"))
+    phases[failed_phase].side_effect = error
+
+    with pytest.raises(OperationalError) as caught:
+        call_command("sync_crm_v2_context", apply=True)
+
+    assert caught.value is error
+    assert [phase.call_count for phase in phases] == [
+        int(index <= failed_phase) for index in range(4)
+    ]
+    sleep.assert_not_called()
+    assert capsys.readouterr().out == ""

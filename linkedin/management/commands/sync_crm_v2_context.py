@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import io
 import json
+import time
 
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
+from django.db import OperationalError, connection
 from django.utils import timezone
+from psycopg.errors import ConnectionTimeout
 
 from gmail.auth import GMAIL_ACCOUNTS
 from linkedin.crm_v2_email_first import (
@@ -25,6 +28,9 @@ from linkedin.exceptions import EnrichmentError
 from linkedin.management.commands.sync_gmail_context import (
     Command as GmailContextCommand,
 )
+
+
+_DATABASE_RETRY_DELAYS = (5, 15)
 
 
 class Command(BaseCommand):
@@ -73,6 +79,7 @@ class Command(BaseCommand):
         apply = bool(options["apply"])
         report = {
             "mode": "apply" if apply else "dry-run",
+            "database": _connect_database(self.stderr),
             "gmail": {"status": "skipped"},
             "email_first": {},
             "gmail_relink": {"status": "not_needed"},
@@ -116,6 +123,35 @@ class Command(BaseCommand):
             )
 
         self.stdout.write(json.dumps(report, sort_keys=True))
+
+
+def _connect_database(stderr) -> dict[str, object]:
+    """Retry only startup connection timeouts, before any ingestion can write.
+
+    Django preserves psycopg's typed cause on OperationalError. Never infer a
+    retry from error text or replay a phase that may already have saved context.
+    Connection attempts retain the configured database timeout.
+    """
+    attempts = len(_DATABASE_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            connection.ensure_connection()
+        except OperationalError as exc:
+            if not isinstance(exc.__cause__, ConnectionTimeout):
+                raise
+            if attempt == attempts:
+                raise CommandError(
+                    f"Database startup connection timed out after {attempts} "
+                    "attempts; context ingestion did not start."
+                ) from None
+            delay = _DATABASE_RETRY_DELAYS[attempt - 1]
+            stderr.write(
+                "Database startup connection timed out; "
+                f"retrying in {delay}s (attempt {attempt + 1} of {attempts})."
+            )
+            time.sleep(delay)
+        else:
+            return {"status": "ready", "attempts": attempt}
 
 
 def _run_gmail_context(
