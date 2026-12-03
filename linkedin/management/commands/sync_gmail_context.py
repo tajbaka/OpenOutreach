@@ -222,6 +222,7 @@ class Command(BaseCommand):
                     f"automated_skipped={thread_result.gmail_automated_messages_skipped} "
                     f"unsent_skipped={thread_result.gmail_unsent_messages_skipped} "
                     f"human_inbound={thread_result.gmail_human_inbound_messages} "
+                    f"database_read_retries={thread_result.gmail_database_read_retries} "
                     f"messages_created={thread_result.gmail_messages_created}"
                 )
                 if discover_unmapped:
@@ -445,6 +446,7 @@ class Command(BaseCommand):
             "gmail_unsent_messages_skipped": result.gmail_unsent_messages_skipped,
             "gmail_human_inbound_messages": result.gmail_human_inbound_messages,
             "gmail_messages_created": result.gmail_messages_created,
+            "gmail_database_read_retries": result.gmail_database_read_retries,
             "discovery_messages_scanned": result.discovery_messages_scanned,
             "discovery_threads_selected": result.discovery_threads_selected,
             "unmapped_external_participants": len(

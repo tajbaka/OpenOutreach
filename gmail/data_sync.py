@@ -17,15 +17,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import logging
 import re
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from typing import Iterable
 
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, connection, transaction
 from django.utils import timezone as dj_tz
+from psycopg.errors import ConnectionTimeout, InvalidAuthorizationSpecification, InvalidPassword
 
 from crm.models import Lead, Meeting, Message
 from gmail.client import GmailClient, scoped_gmail_id
@@ -65,6 +68,8 @@ RECENT_DISCOVERY_DAYS = 90
 RECENT_DISCOVERY_MAX_MESSAGES = 500
 RECENT_DISCOVERY_MAX_THREADS = 500
 MAX_SCAN_CHECKPOINT_ENTRIES = 5_000
+_MESSAGE_READ_RETRY_DELAYS = (5, 15)
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -83,6 +88,7 @@ class GmailContextSyncResult:
     gmail_unsent_messages_skipped: int = 0
     gmail_human_inbound_messages: int = 0
     gmail_messages_created: int = 0
+    gmail_database_read_retries: int = 0
     discovery_messages_scanned: int = 0
     discovery_threads_selected: int = 0
     gmail_processed_thread_versions: dict[str, str] = field(default_factory=dict)
@@ -564,6 +570,49 @@ def _outbound_operator(
     return explicit or resolve_sales_owner_handle(sender)
 
 
+def _read_stored_messages(
+    external_ids: Iterable[str], *, result: GmailContextSyncResult,
+) -> list[tuple[str, int]]:
+    """Materialize only the dedup/owner SELECT; never replay ingestion writes.
+
+    Gmail requests can outlive the database connection. Rebuild this query on
+    a confirmed disconnect, discarding partial results before using identities.
+    Caller-owned transactions and unrelated database errors remain fatal.
+    """
+    attempts = len(_MESSAGE_READ_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return list(Message.objects.filter(
+                source=Message.Source.GMAIL,
+                external_id__in=external_ids,
+            ).values_list("external_id", "lead_id"))
+        except (OperationalError, InterfaceError) as exc:
+            if connection.in_atomic_block or (
+                connection.connection is not None and not connection.get_autocommit()
+            ):
+                raise
+            if isinstance(exc.__cause__, (InvalidAuthorizationSpecification, InvalidPassword)):
+                raise
+            if connection.connection is None:
+                if not isinstance(exc.__cause__, ConnectionTimeout):
+                    raise
+            elif connection.is_usable():
+                raise
+            if attempt == attempts:
+                raise OperationalError(
+                    f"Gmail stored-message read unavailable after {attempts} attempts; "
+                    "database connection lost or timed out. Ingestion is incomplete."
+                ) from None
+            connection.close()
+            delay = _MESSAGE_READ_RETRY_DELAYS[attempt - 1]
+            result.gmail_database_read_retries += 1
+            logger.warning(
+                "Gmail stored-message read database connection unavailable; "
+                "retrying read in %ss (attempt %s of %s).", delay, attempt + 1, attempts,
+            )
+            time.sleep(delay)
+
+
 def sync_gmail_threads(
     *,
     client: GmailClient,
@@ -690,10 +739,7 @@ def sync_gmail_threads(
         )
     }
     for external_id_batch in _chunks(sorted(external_to_raw), 500):
-        for external_id in Message.objects.filter(
-            source=Message.Source.GMAIL,
-            external_id__in=external_id_batch,
-        ).values_list("external_id", flat=True):
+        for external_id, _lead_id in _read_stored_messages(external_id_batch, result=result):
             persisted_search_message_ids.add(external_to_raw[external_id])
 
     prior_versions = {
@@ -784,15 +830,15 @@ def sync_gmail_threads(
             for msg in persistence_thread.get("messages", [])
             if (msg.get("id") or "").strip()
         }
-        persisted_rows = list(Message.objects.filter(
-            source=Message.Source.GMAIL,
-            external_id__in={
+        persisted_rows = _read_stored_messages(
+            {
                 value
                 for scoped_id, raw_id in raw_id_by_scoped_id.items()
                 for value in (scoped_id, raw_id)
                 if value
             },
-        ).values_list("external_id", "lead_id"))
+            result=result,
+        )
         existing_message_owner_ids = {
             (
                 _scoped_gmail_id(account_key, external_id)
@@ -1300,6 +1346,7 @@ def combine_results(*results: GmailContextSyncResult) -> GmailContextSyncResult:
         combined.gmail_unsent_messages_skipped += result.gmail_unsent_messages_skipped
         combined.gmail_human_inbound_messages += result.gmail_human_inbound_messages
         combined.gmail_messages_created += result.gmail_messages_created
+        combined.gmail_database_read_retries += result.gmail_database_read_retries
         combined.discovery_messages_scanned += result.discovery_messages_scanned
         combined.discovery_threads_selected += result.discovery_threads_selected
         combined.gmail_processed_thread_versions.update(
