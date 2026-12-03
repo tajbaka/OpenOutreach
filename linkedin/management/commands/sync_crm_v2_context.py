@@ -80,6 +80,7 @@ class Command(BaseCommand):
         report = {
             "mode": "apply" if apply else "dry-run",
             "database": _connect_database(self.stderr),
+            "database_phase_checks": {},
             "gmail": {"status": "skipped"},
             "email_first": {},
             "gmail_relink": {"status": "not_needed"},
@@ -96,6 +97,9 @@ class Command(BaseCommand):
 
         candidates = _private_discovery_candidates()
         observed_at = timezone.now()
+        report["database_phase_checks"]["email_first"] = _prepare_database_phase(
+            self.stderr, phase="email_first",
+        )
         email_first = (
             apply_email_first_leads(candidates, evaluated_at=observed_at)
             if apply
@@ -108,6 +112,9 @@ class Command(BaseCommand):
         }
 
         if apply and email_first.created_lead_ids:
+            report["database_phase_checks"]["gmail_relink"] = _prepare_database_phase(
+                self.stderr, phase="gmail_relink",
+            )
             report["gmail_relink"] = _run_gmail_context(
                 apply=True,
                 since_days=options["since_days"],
@@ -116,6 +123,9 @@ class Command(BaseCommand):
             )
 
         if not options["skip_granola"]:
+            report["database_phase_checks"]["granola"] = _prepare_database_phase(
+                self.stderr, phase="granola",
+            )
             report["granola"] = _sync_granola(
                 apply=apply,
                 max_notes=options["granola_max_notes"],
@@ -125,8 +135,40 @@ class Command(BaseCommand):
         self.stdout.write(json.dumps(report, sort_keys=True))
 
 
-def _connect_database(stderr) -> dict[str, object]:
-    """Retry only startup connection timeouts, before any ingestion can write.
+def _prepare_database_phase(stderr, *, phase: str) -> dict[str, object]:
+    """Probe a connection carried across phases before the next phase can write.
+
+    ensure_connection() alone accepts a dead existing socket. Django's
+    PostgreSQL is_usable() performs SELECT 1 without touching ingestion data.
+    Only a failed probe outside a transaction permits discarding the socket;
+    no phase, query or uncertain write is retried here.
+    """
+    reconnected = False
+    if connection.connection is not None:
+        if connection.is_usable():
+            return {"status": "ready", "attempts": 0, "reconnected": False}
+    if connection.in_atomic_block or (
+        connection.connection is not None and not connection.get_autocommit()
+    ):
+        raise CommandError(
+            f"Database connection unavailable before {phase} inside a "
+            "transaction; refusing to reconnect."
+        )
+    if connection.connection is not None:
+        connection.close()
+        reconnected = True
+        stderr.write(
+            f"Database connection unavailable before {phase}; reconnecting "
+            "without replaying earlier phases."
+        )
+    return {
+        **_connect_database(stderr, phase=phase),
+        "reconnected": reconnected,
+    }
+
+
+def _connect_database(stderr, *, phase: str = "startup") -> dict[str, object]:
+    """Retry only connection timeouts before the named phase can write.
 
     Django preserves psycopg's typed cause on OperationalError. Never infer a
     retry from error text or replay a phase that may already have saved context.
@@ -140,13 +182,18 @@ def _connect_database(stderr) -> dict[str, object]:
             if not isinstance(exc.__cause__, ConnectionTimeout):
                 raise
             if attempt == attempts:
+                outcome = (
+                    "context ingestion did not start."
+                    if phase == "startup"
+                    else f"{phase} did not start; earlier phases were not replayed."
+                )
                 raise CommandError(
-                    f"Database startup connection timed out after {attempts} "
-                    "attempts; context ingestion did not start."
+                    f"Database {phase} connection timed out after {attempts} "
+                    f"attempts; {outcome}"
                 ) from None
             delay = _DATABASE_RETRY_DELAYS[attempt - 1]
             stderr.write(
-                "Database startup connection timed out; "
+                f"Database {phase} connection timed out; "
                 f"retrying in {delay}s (attempt {attempt + 1} of {attempts})."
             )
             time.sleep(delay)
