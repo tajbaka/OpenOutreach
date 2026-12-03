@@ -4,12 +4,15 @@ import logging
 import json
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 
 from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 from httplib2 import HttpLib2Error
 from django.core.management.base import BaseCommand, CommandError
+from django.db import InterfaceError, OperationalError, connection
+from psycopg.errors import ConnectionTimeout
 
 from gmail.auth import GMAIL_ACCOUNTS, GMAIL_DATA_DIR, GMAIL_OPERATOR_MAPPING
 from gmail.client import GmailClient
@@ -40,6 +43,7 @@ _RECOVERABLE_GMAIL_SYNC_ERRORS = (
     ConnectionError,
 )
 _SAFE_SYNC_ERROR = "Gmail context sync is temporarily unavailable."
+_CANDIDATE_READ_RETRY_DELAYS = (5, 15)
 
 
 @contextmanager
@@ -165,7 +169,7 @@ class Command(BaseCommand):
             self_emails = self_emails_for_client(client)
             self.stdout.write(f"  mailbox identities resolved: {len(self_emails)}")
 
-            leads = list(self._lead_queryset(options))
+            leads = self._load_leads(options)
             if options["limit"] is not None:
                 leads = leads[: options["limit"]]
             self.stdout.write(f"  candidate leads: {len(leads)}")
@@ -366,6 +370,41 @@ class Command(BaseCommand):
             (account_key, DEFAULT_OPERATOR_FOR_ACCOUNT[account_key])
             for account_key in sorted(GMAIL_ACCOUNTS)
         ]
+
+    def _load_leads(self, options):
+        """Retry only this read, including materialization, on a lost connection.
+
+        Mailbox API calls can outlive a healthy startup/phase connection. Build
+        a fresh queryset per attempt so partial results are discarded. No mail
+        ingestion, checkpoint or receipt write belongs inside this retry scope.
+        """
+        attempts = len(_CANDIDATE_READ_RETRY_DELAYS) + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return list(self._lead_queryset(options))
+            except (OperationalError, InterfaceError) as exc:
+                if connection.in_atomic_block or (
+                    connection.connection is not None and not connection.get_autocommit()
+                ):
+                    raise
+                if connection.connection is None:
+                    if not isinstance(exc.__cause__, ConnectionTimeout):
+                        raise
+                elif connection.is_usable():
+                    # A query error on a healthy connection isn't a disconnect.
+                    raise
+                if attempt == attempts:
+                    raise CommandError(
+                        f"Gmail candidate read unavailable after {attempts} attempts; "
+                        "database connection lost or timed out. Ingestion is incomplete."
+                    ) from None
+                connection.close()
+                delay = _CANDIDATE_READ_RETRY_DELAYS[attempt - 1]
+                self.stderr.write(
+                    "Gmail candidate read database connection unavailable; "
+                    f"retrying read in {delay}s (attempt {attempt + 1} of {attempts})."
+                )
+                time.sleep(delay)
 
     def _lead_queryset(self, options):
         qs = candidate_leads(campaign_id=options["campaign"])
