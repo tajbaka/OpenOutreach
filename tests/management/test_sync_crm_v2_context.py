@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import io
 import json
 from datetime import timedelta
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import OperationalError
+from django.db.backends.postgresql.base import DatabaseWrapper
 from django.utils import timezone
+from psycopg import OperationalError as PsycopgOperationalError
 from psycopg.errors import ConnectionTimeout, InvalidPassword
 
 from crm.models import Lead, Meeting, MeetingNote, MeetingNoteSyncState
@@ -333,3 +336,202 @@ def test_timeout_after_startup_never_replays_ingestion(
     ]
     sleep.assert_not_called()
     assert capsys.readouterr().out == ""
+
+
+@pytest.fixture
+def dropped_phase_connection(startup_pipeline, monkeypatch):
+    """Use Django's real SELECT 1 probe/close path with synthetic transports."""
+    _database, sleep, events, phases = startup_pipeline
+    database = DatabaseWrapper({"AUTOCOMMIT": True, "OPTIONS": {}}, alias="phase-test")
+    database.autocommit = True
+    transports = []
+    dead = set()
+
+    def connect():
+        transport = MagicMock()
+
+        def execute(*_args, **_kwargs):
+            if transport in dead:
+                raise PsycopgOperationalError("private dropped socket details")
+
+        transport.cursor.return_value.__enter__.return_value.execute.side_effect = execute
+        transports.append(transport)
+        database.connection = transport
+
+    connector = Mock(side_effect=connect)
+    monkeypatch.setattr(database, "connect", connector)
+    monkeypatch.setattr(command_module, "connection", database)
+
+    def granola(**_kwargs):
+        # Like the first sync-state SELECT in the observed failure, this fails
+        # on a dropped socket. Merely calling ensure_connection cannot fix it.
+        database.ensure_connection()
+        with database.connection.cursor() as cursor:
+            cursor.execute("SELECT synthetic_sync_state")
+        events.append("granola")
+        return {"status": "success", "source_available": True}
+
+    phases[-1].side_effect = granola
+    return database, connector, transports, dead, sleep, events, phases
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("failed_before", ["email_first", "granola"])
+@pytest.mark.parametrize("timeouts", [0, 2])
+def test_dropped_socket_between_phases_recovers_without_replay(
+    dropped_phase_connection, capsys, apply, failed_before, timeouts,
+):
+    database, connector, transports, dead, sleep, events, phases = dropped_phase_connection
+    preceding_phase = phases[0 if failed_before == "email_first" else 2]
+    original = preceding_phase.side_effect
+
+    def drop_after_phase(*args, **kwargs):
+        result = original(*args, **kwargs)
+        dead.add(database.connection)
+        reconnect = connector.side_effect
+        remaining = timeouts
+
+        def delayed_reconnect():
+            nonlocal remaining
+            if remaining:
+                remaining -= 1
+                raise ConnectionTimeout("private timeout details")
+            reconnect()
+
+        connector.side_effect = delayed_reconnect
+        return result
+
+    preceding_phase.side_effect = drop_after_phase
+
+    call_command("sync_crm_v2_context", apply=apply)
+
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    assert report["database_phase_checks"][failed_before] == {
+        "status": "ready", "attempts": timeouts + 1, "reconnected": True,
+    }
+    assert report["granola"]["source_available"] is True
+    assert events == ["gmail", "candidates", "email_first", "granola"]
+    assert all(phase.call_count == 1 for phase in phases)
+    assert connector.call_count == timeouts + 2
+    transports[0].close.assert_called_once()
+    transports[1].close.assert_not_called()
+    assert [call.args for call in sleep.call_args_list] == [(5,), (15,)][:timeouts]
+    assert "private" not in output.out + output.err
+
+
+def test_dropped_connection_before_relink_preserves_new_leads_and_phase_count(
+    dropped_phase_connection, capsys,
+):
+    database, connector, _transports, dead, _sleep, _events, phases = dropped_phase_connection
+    original = phases[2].side_effect
+
+    def create_then_drop(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result.created_lead_ids = [123]
+        dead.add(database.connection)
+        return result
+
+    phases[2].side_effect = create_then_drop
+    call_command("sync_crm_v2_context", apply=True)
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["database_phase_checks"]["gmail_relink"]["reconnected"] is True
+    assert connector.call_count == 2
+    assert [phase.call_count for phase in phases] == [2, 1, 1, 1]
+    assert phases[0].call_args_list[0].kwargs["skip_unmapped_discovery"] is False
+    assert phases[0].call_args_list[1].kwargs["skip_unmapped_discovery"] is True
+
+
+@pytest.mark.parametrize("failure", ["timeout", "authentication", "query"])
+def test_failed_phase_reconnect_still_blocks_granola_without_coverage(
+    dropped_phase_connection, capsys, failure,
+):
+    database, connector, transports, dead, sleep, _events, phases = dropped_phase_connection
+    original = phases[2].side_effect
+    cause = (
+        ConnectionTimeout("private timeout details") if failure == "timeout"
+        else InvalidPassword("private authentication details")
+    )
+    error = _startup_error(cause) if failure != "query" else OperationalError("query failed")
+
+    def drop_after_email_first(*args, **kwargs):
+        result = original(*args, **kwargs)
+        dead.add(database.connection)
+        connector.side_effect = error
+        return result
+
+    phases[2].side_effect = drop_after_email_first
+
+    with pytest.raises(CommandError if failure == "timeout" else OperationalError) as caught:
+        call_command("sync_crm_v2_context", apply=True)
+
+    assert [phase.call_count for phase in phases] == [1, 1, 1, 0]
+    assert connector.call_count == (4 if failure == "timeout" else 2)
+    assert sleep.call_count == (2 if failure == "timeout" else 0)
+    transports[0].close.assert_called_once()
+    output = capsys.readouterr()
+    assert output.out == ""  # No Granola success or source-coverage claim.
+    if failure == "timeout":
+        assert "granola did not start" in str(caught.value)
+        assert "private" not in str(caught.value) + output.err
+    else:
+        assert caught.value is error
+
+
+@pytest.mark.parametrize("atomic", [False, True])
+def test_dropped_connection_in_transaction_is_never_discarded(
+    dropped_phase_connection, atomic,
+):
+    database, connector, transports, dead, sleep, _events, phases = dropped_phase_connection
+    original = phases[2].side_effect
+
+    def drop_in_transaction(*args, **kwargs):
+        result = original(*args, **kwargs)
+        dead.add(database.connection)
+        database.in_atomic_block = atomic
+        database.autocommit = False
+        return result
+
+    phases[2].side_effect = drop_in_transaction
+
+    with pytest.raises(CommandError, match="refusing to reconnect"):
+        call_command("sync_crm_v2_context", apply=True)
+
+    assert connector.call_count == 1
+    transports[0].close.assert_not_called()
+    phases[-1].assert_not_called()
+    sleep.assert_not_called()
+
+
+def test_connection_loss_inside_granola_is_never_replayed(
+    dropped_phase_connection, capsys,
+):
+    database, connector, transports, dead, sleep, _events, phases = dropped_phase_connection
+    original = phases[-1].side_effect
+
+    def fail_after_probe(**kwargs):
+        dead.add(database.connection)
+        return original(**kwargs)
+
+    phases[-1].side_effect = fail_after_probe
+
+    with pytest.raises(PsycopgOperationalError):
+        call_command("sync_crm_v2_context", apply=True)
+
+    assert all(phase.call_count == 1 for phase in phases)
+    assert connector.call_count == 1
+    transports[0].close.assert_not_called()
+    sleep.assert_not_called()
+    assert capsys.readouterr().out == ""
+
+
+def test_missing_connection_inside_atomic_block_is_not_reopened(dropped_phase_connection):
+    database, connector, _transports, _dead, sleep, _events, _phases = dropped_phase_connection
+    database.in_atomic_block = True
+
+    with pytest.raises(CommandError, match="refusing to reconnect"):
+        command_module._prepare_database_phase(io.StringIO(), phase="granola")
+
+    connector.assert_not_called()
+    sleep.assert_not_called()
