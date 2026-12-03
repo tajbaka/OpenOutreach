@@ -559,7 +559,11 @@ def test_only_true_not_found_is_terminally_unavailable():
 
 
 @pytest.mark.django_db
-def test_detail_budget_persists_full_metadata_scan_and_progresses_oldest_first():
+def test_detail_budget_persists_full_metadata_scan_and_progresses_oldest_first(monkeypatch):
+    # Windows clock resolution can tie updated_at values, leaving UUIDs to
+    # decide the order. Give this oldest-first fixture distinct creation times.
+    clock = (NOW + timedelta(seconds=index) for index in range(100))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: next(clock))
     note_ids = [
         "not_aaaaaaaaaaaaaa",
         "not_bbbbbbbbbbbbbb",

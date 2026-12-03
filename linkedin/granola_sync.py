@@ -13,14 +13,16 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Iterable
 
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, connection, transaction
 from django.utils import timezone
+from psycopg.errors import ConnectionTimeout, InvalidAuthorizationSpecification, InvalidPassword
 
 from crm.models import (
     Lead,
@@ -50,6 +52,7 @@ MATCHER_VERSION = 1
 DEFAULT_FIRST_SYNC_LOOKBACK_DAYS = 365
 DEFAULT_WATERMARK_OVERLAP = timedelta(days=1)
 DEFAULT_MEETING_TIME_TOLERANCE = timedelta(minutes=15)
+_MATCHER_READ_RETRY_DELAYS = (5, 15)
 INTERNAL_EMAIL_DOMAINS = frozenset({
     "boundera.io",
     "getboundera.com",
@@ -75,6 +78,7 @@ class GranolaSyncResult:
     ambiguous: int = 0
     unmatched: int = 0
     matched_by_method: dict[str, int] = field(default_factory=dict)
+    database_read_retries: int = 0
     watermark_before: datetime | None = None
     watermark_after: datetime | None = None
     warnings: list[str] = field(default_factory=list)
@@ -95,6 +99,7 @@ class GranolaSyncResult:
             "ambiguous": self.ambiguous,
             "unmatched": self.unmatched,
             "matched_by_method": dict(self.matched_by_method),
+            "database_read_retries": self.database_read_retries,
             "source_available": self.source_available,
             "status": self.status,
             "watermark_before": (
@@ -153,6 +158,46 @@ class GranolaNoteMatcher:
         self.internal_emails = _default_internal_emails() | {
             _normalize_email(value) for value in internal_emails if value
         }
+        self.database_read_retries = 0
+        attempts = len(_MATCHER_READ_RETRY_DELAYS) + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                self._load_indexes()
+                return
+            except (OperationalError, InterfaceError) as exc:
+                if connection.in_atomic_block or (
+                    connection.connection is not None and not connection.get_autocommit()
+                ):
+                    raise
+                if isinstance(exc.__cause__, (InvalidAuthorizationSpecification, InvalidPassword)):
+                    raise
+                if connection.connection is None:
+                    if not isinstance(exc.__cause__, ConnectionTimeout):
+                        raise
+                elif connection.is_usable():
+                    raise  # A query error on a healthy connection is not a disconnect.
+                if attempt == attempts:
+                    raise OperationalError(
+                        f"Granola matcher read unavailable after {attempts} attempts; "
+                        "database connection lost or timed out. Ingestion is incomplete."
+                    ) from None
+                connection.close()
+                delay = _MATCHER_READ_RETRY_DELAYS[attempt - 1]
+                self.database_read_retries += 1
+                logger.warning(
+                    "Granola matcher database connection unavailable; rebuilding "
+                    "read-only indexes in %ss (attempt %s of %s).",
+                    delay, attempt + 1, attempts,
+                )
+                time.sleep(delay)
+
+    def _load_indexes(self):
+        """Rebuild all read-only indexes, including queryset materialization.
+
+        A phase probe cannot prevent a disconnect during these reads. Every
+        attempt replaces partial indexes with fresh querysets before this
+        matcher is exposed. Keep matching, apply and all writes outside here.
+        """
         self.leads = list(
             Lead.objects.filter(disqualified=False)
             .only(
@@ -664,6 +709,7 @@ def sync_granola_meeting_notes(
         return result
 
     matcher = GranolaNoteMatcher(internal_emails=internal_emails)
+    result.database_read_retries = matcher.database_read_retries
     active_ids = {str(value) for value in active_opportunity_ids}
     source_changed_by_id: dict[str, bool] = {}
     metadata_notes_for_dry_run: dict[str, MeetingNote] = {}
