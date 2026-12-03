@@ -11,8 +11,8 @@ from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 from httplib2 import HttpLib2Error
 from django.core.management.base import BaseCommand, CommandError
-from django.db import InterfaceError, OperationalError, connection
-from psycopg.errors import ConnectionTimeout
+from django.db import InterfaceError, OperationalError, connection, transaction
+from psycopg.errors import ConnectionTimeout, InvalidAuthorizationSpecification, InvalidPassword
 
 from gmail.auth import GMAIL_ACCOUNTS, GMAIL_DATA_DIR, GMAIL_OPERATOR_MAPPING
 from gmail.client import GmailClient
@@ -44,6 +44,7 @@ _RECOVERABLE_GMAIL_SYNC_ERRORS = (
 )
 _SAFE_SYNC_ERROR = "Gmail context sync is temporarily unavailable."
 _CANDIDATE_READ_RETRY_DELAYS = (5, 15)
+_RECEIPT_RETRY_DELAYS = (5, 15)
 
 
 @contextmanager
@@ -466,10 +467,53 @@ class Command(BaseCommand):
             f"note_emails_seen={result.note_emails_seen} "
             f"note_emails_matched={result.note_emails_matched}"
         )
-        for operator in operators:
-            WorkflowRun.objects.create(
-                name="data-sync",
-                operator=operator,
-                summary=summary,
-                counts=counts,
+        if not operators:
+            return
+        attempts = len(_RECEIPT_RETRY_DELAYS) + 1
+        for attempt in range(1, attempts + 1):
+            # Only these receipts may be rolled back and retried. Mailbox
+            # ingestion and its checkpoint have already run, outside this scope.
+            can_retry = not connection.in_atomic_block and (
+                connection.connection is None or connection.get_autocommit()
             )
+            transport = None
+            commit_started = False
+            try:
+                with transaction.atomic():
+                    transport = connection.connection
+                    for operator in operators:
+                        WorkflowRun.objects.create(
+                            name="data-sync",
+                            operator=operator,
+                            summary=summary,
+                            counts=counts,
+                        )
+                    # An error from atomic.__exit__ may mean COMMIT succeeded
+                    # but its acknowledgement was lost. Never replay that case.
+                    commit_started = True
+                return
+            except (OperationalError, InterfaceError) as exc:
+                if not can_retry or commit_started:
+                    raise
+                if isinstance(exc.__cause__, (InvalidAuthorizationSpecification, InvalidPassword)):
+                    # Rollback cleanup may itself reconnect and fail auth.
+                    raise
+                # atomic has rolled back, or the lost session cannot commit.
+                # Keep the old transport: rollback cleanup can close it and
+                # restore autocommit using a new, already healthy connection.
+                lost_transport = transport is not None and transport.closed
+                if not lost_transport and not isinstance(exc.__cause__, ConnectionTimeout):
+                    if connection.connection is None or connection.is_usable():
+                        raise
+                if attempt == attempts:
+                    raise CommandError(
+                        f"Gmail workflow receipts unavailable after {attempts} attempts; "
+                        "database connection lost or timed out. Ingestion is incomplete."
+                    ) from None
+                connection.close()
+                delay = _RECEIPT_RETRY_DELAYS[attempt - 1]
+                self.stderr.write(
+                    "Gmail workflow receipt transaction lost its connection before commit; "
+                    f"retrying receipts in {delay}s (attempt {attempt + 1} of {attempts})."
+                )
+                time.sleep(delay)
