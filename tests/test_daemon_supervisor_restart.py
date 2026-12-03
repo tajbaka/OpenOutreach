@@ -12,6 +12,12 @@ import daemon_supervisor as supervisor
 
 
 @pytest.fixture(autouse=True)
+def _healthy_database_gate(monkeypatch):
+    monkeypatch.setattr(supervisor, "_wait_for_database_recovery", lambda safety: True)
+    monkeypatch.setattr(supervisor, "_database_controls_ready", lambda safety: True)
+
+
+@pytest.fixture(autouse=True)
 def no_live_restart_notification(monkeypatch):
     monkeypatch.setattr(supervisor, "_notify_restart_trigger", Mock())
 
@@ -291,7 +297,7 @@ def test_child_crashes_do_not_reset_or_starve_control_timer(monkeypatch):
     monkeypatch.setattr(supervisor, "_poll_runtime_controls", poll)
     stopped = Event()
     safety = SimpleNamespace(
-        stopped=stopped, raise_if_failed=lambda: None,
+        stopped=stopped, raise_if_failed=lambda: None, preflight=lambda: True,
         request_stop=lambda **kwargs: stopped.set(),
     )
     assert supervisor._supervise_workers(_args(poll_seconds=30), safety) == 0

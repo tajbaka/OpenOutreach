@@ -9,6 +9,7 @@ from django.db import OperationalError, ProgrammingError
 
 import daemon_supervisor as supervisor
 
+
 pytestmark = pytest.mark.linkedin_workers
 
 
@@ -18,10 +19,12 @@ def _forbidden(name):
 
 @pytest.fixture
 def harness(monkeypatch):
+    monkeypatch.setattr(supervisor, "_wait_for_database_recovery", lambda safety: True)
+    monkeypatch.setattr(supervisor, "_database_controls_ready", lambda safety: True)
     clock = SimpleNamespace(now=0)
     events = []
     stopped = Event()
-    safety = SimpleNamespace(stopped=stopped, raise_if_failed=lambda: None, request_stop=lambda **kw: stopped.set())
+    safety = SimpleNamespace(stopped=stopped, raise_if_failed=lambda: None, preflight=lambda: True, request_stop=lambda **kw: stopped.set())
     daemon = SimpleNamespace(label="daemon", code=None)
     daemon.poll = lambda: daemon.code
     state = SimpleNamespace(until=None, controls=None, on_tick=None)

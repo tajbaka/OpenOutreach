@@ -24,6 +24,7 @@ from shutil import which
 
 from linkedin.exceptions import SupervisorStopped
 from supervisor_safety import SupervisorSafety
+from linkedin.database_health import probe_database, wait_for_database
 from linkedin.feed_sampling import (
     FeedSampleSchedule, MAX_SECONDS, PROCESS_GRACE_SECONDS, close_sample_target,
 )
@@ -828,6 +829,25 @@ def supervise(args: argparse.Namespace) -> int:
             _safety = None
 
 
+def _wait_for_database_recovery(safety: SupervisorSafety) -> bool:
+    logger.info("Checking database stability before replacing exited workers")
+    return wait_for_database(
+        probe=probe_database, stopped=safety.stopped,
+        on_wait=lambda: _notify(
+            "Database connection unavailable",
+            "Worker replacement is waiting for three successful SQL checks, 30 seconds apart. "
+            "Existing workers and sender controls are unchanged; recovery is automatic when the database is stable.",
+        ),
+        on_recovered=lambda: logger.info("Database stability verified; normal worker recovery may resume"),
+    )
+
+
+def _database_controls_ready(safety: SupervisorSafety) -> bool:
+    # Healthy routine polls need one fresh check. Only an observed outage
+    # requires the full stability wait; never wait while holding a control lock.
+    return probe_database()["outcome"] == "success" or _wait_for_database_recovery(safety)
+
+
 def _supervise_workers(args: argparse.Namespace, safety: SupervisorSafety) -> int:
     cleanups = []
     intentional_exit = False
@@ -946,11 +966,26 @@ def _run_workers(args: argparse.Namespace, safety: SupervisorSafety, cleanups) -
 
     while not stop and not safety.stopped.is_set():
         safety.raise_if_failed()
+        database_verified = False
         if email_heartbeat is not None:
             email_heartbeat.tick(child, gmail_child, stopped=safety.stopped.is_set())
+        if child.poll() is not None or (gmail_child is not None and gmail_child.poll() is not None):
+            if not _wait_for_database_recovery(safety):
+                break
+            database_verified = True
+            # Recheck the sender latch after a possibly long dependency wait.
+            if not safety.preflight():
+                if safety.stopped.is_set():
+                    break
+                safety.stopped.wait(30)
+                continue
         # Child exits must not keep resetting/starving the five-minute control
         # timer. --no-update only disables Git; DB restart requests still work.
         if time.monotonic() >= next_poll:
+            # Wait outside consume_sender_restart's row-lock transaction. In
+            # particular an outage must not prevent an operator arming stop.
+            if not database_verified and not _database_controls_ready(safety):
+                break
             _poll_runtime_controls(args, restart_children)
             next_poll = time.monotonic() + args.poll_seconds
             if stop or safety.stopped.is_set():
@@ -959,6 +994,13 @@ def _run_workers(args: argparse.Namespace, safety: SupervisorSafety, cleanups) -
         if gmail_child is not None:
             gmail_code = gmail_child.poll()
             if gmail_code is not None:
+                # The process may exit after the loop's first health snapshot.
+                if not database_verified:
+                    if not _wait_for_database_recovery(safety):
+                        break
+                    database_verified = True
+                    if not safety.preflight():
+                        continue
                 logger.error(
                     "Gmail worker exited with status %s; restarting in %ss",
                     gmail_code,
@@ -977,6 +1019,11 @@ def _run_workers(args: argparse.Namespace, safety: SupervisorSafety, cleanups) -
 
         code = child.poll()
         if code is not None:
+            if not database_verified:
+                if not _wait_for_database_recovery(safety):
+                    break
+                if not safety.preflight():
+                    continue
             if code != 0:
                 logger.error("%s exited with status %s; restarting in %ss", _runtime_worker_label(), code, args.restart_delay)
                 _notify(f"{_runtime_worker_label()} child exited unexpectedly", f"Exit status `{code}`. Restarting.")

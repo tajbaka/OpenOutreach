@@ -12,6 +12,12 @@ import daemon_supervisor as supervisor
 
 
 @pytest.fixture(autouse=True)
+def _healthy_database_gate(monkeypatch):
+    monkeypatch.setattr(supervisor, "_wait_for_database_recovery", lambda safety: True)
+    monkeypatch.setattr(supervisor, "_database_controls_ready", lambda safety: True)
+
+
+@pytest.fixture(autouse=True)
 def sender_settings(monkeypatch):
     monkeypatch.setenv("ENABLE_GMAIL_SEQUENCE", "false")
     monkeypatch.setenv("ENABLE_LINKEDIN_FEED_COLLECTOR", "false")
@@ -61,7 +67,7 @@ def test_supervision_keeps_the_selected_mode_across_restarts(monkeypatch, runtim
     expected_commands = {"runtime": runtime_args, "gmail": gmail_args}
     clock = SimpleNamespace(now=0)
     stopped = Event()
-    safety = SimpleNamespace(stopped=stopped, raise_if_failed=lambda: None)
+    safety = SimpleNamespace(stopped=stopped, raise_if_failed=lambda: None, preflight=lambda: True)
     launches, notices, polls = [], [], []
     monkeypatch.setattr(supervisor, "_safety", None)
     monkeypatch.setattr(supervisor.signal, "signal", lambda *args: None)

@@ -1084,3 +1084,9 @@ The legacy unbound investor-channel path uses two canonical `Lead.icp` values ac
 
 Core: `playwright`, `playwright-stealth`, `Django`, `django-crm-admin`, `pandas`, `langchain`/`langchain-openai`, `jinja2`, `pydantic`, `jsonpath-ng`, `tendo`, `termcolor`, `tenacity`, `requests`
 ML: `scikit-learn`, `numpy`, `fastembed`, `joblib`
+
+### Database dependency and worker recovery
+
+`linkedin/database_health.py` opens separate bounded read-only PostgreSQL connections and runs only `SELECT 1`. The supervisor requires three successful samples 30 seconds apart before crash replacement; a failure resets the streak. Routine code/restart control polls use one fresh SQL check and enter the same stability wait only after failure. Existing healthy children remain alive. The independent stop watchdog can interrupt the wait, and recovery waits never run inside sender-control transactions. Once connectivity is stable the existing guarded launch/recovery paths resume, without altering Tasks, delivery receipts or sender flags.
+
+`scripts/check_database_health.py` provides three fresh SQL checks to the Windows Boundera Status collector independently of worker lifetime. It emits categorical outcomes only. The status service displays this database dependency separately and holds dependent repair/rerun attempts while checks are failed, stale or unavailable.
