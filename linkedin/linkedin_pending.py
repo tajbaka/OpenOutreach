@@ -1,12 +1,17 @@
 """Read-only projection of LinkedIn conversations waiting on a human reply."""
 from __future__ import annotations
 
+import logging
 import re
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
+
+from django.db import InterfaceError, OperationalError, connection
+from psycopg.errors import ConnectionTimeout, InvalidAuthorizationSpecification, InvalidPassword
 
 from crm.models import Message
 from linkedin.crm_v2_evidence import (
@@ -20,6 +25,8 @@ from linkedin.operators import resolve_sales_owner_handle
 
 LOOKBACK_DAYS = 14
 REPORT_TIMEZONE = ZoneInfo("America/Toronto")
+_READ_RETRY_DELAYS = (5, 15)
+logger = logging.getLogger(__name__)
 _SPACE_RE = re.compile(r"\s+")
 _WORD_RE = re.compile(r"[\w'-]+", re.UNICODE)
 _ACTION_INTENT_RE = re.compile(
@@ -118,11 +125,53 @@ def build_linkedin_pending(
     or conflicting owners fail closed. Within an eligible thread, actionable
     inbound replaces the prior pending item, a human outbound clears it, and a
     later polite decline clears it. Acknowledgements never create or clear work.
+
+    Rebuild the entire read-only projection after a confirmed disconnect or
+    typed connection timeout, outside caller transactions only. Partial rows
+    and counts are discarded; Sheet publication stays outside the retry scope.
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     if lookback_days <= 0:
         raise ValueError("lookback_days must be positive")
+    attempts = len(_READ_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            rows, counts = _build_linkedin_pending_once(now=now, lookback_days=lookback_days)
+        except (OperationalError, InterfaceError) as exc:
+            if connection.in_atomic_block or (
+                connection.connection is not None and not connection.get_autocommit()
+            ):
+                raise
+            if isinstance(exc.__cause__, (InvalidAuthorizationSpecification, InvalidPassword)):
+                raise
+            if connection.connection is None:
+                if not isinstance(exc.__cause__, ConnectionTimeout):
+                    raise
+            elif connection.is_usable():
+                raise
+            if attempt == attempts:
+                raise OperationalError(
+                    f"LinkedIn Pending source read unavailable after {attempts} attempts; "
+                    "database connection lost or timed out. Sheet publication did not start."
+                ) from None
+            connection.close()
+            delay = _READ_RETRY_DELAYS[attempt - 1]
+            logger.warning(
+                "LinkedIn Pending database connection unavailable; rebuilding "
+                "read-only projection in %ss (attempt %s of %s).",
+                delay, attempt + 1, attempts,
+            )
+            time.sleep(delay)
+        else:
+            counts["database_read_retries"] = attempt - 1
+            return rows, counts
+
+
+def _build_linkedin_pending_once(
+    *, now: datetime, lookback_days: int,
+) -> tuple[list[LinkedInPending], dict[str, int]]:
+    """Fully consume fresh querysets before exposing any rows to publication."""
     cutoff = now - timedelta(days=lookback_days)
     counts = {
         "recent_inbound": 0,
