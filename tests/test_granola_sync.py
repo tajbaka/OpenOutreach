@@ -516,7 +516,10 @@ def test_nonretryable_detail_api_error_warns_instead_of_aborting_refresh():
     ],
     ids=["request-error", "schema-error"],
 )
-def test_note_local_poison_is_quarantined_without_starving_later_notes(failure):
+def test_note_local_poison_is_quarantined_without_starving_later_notes(failure, monkeypatch):
+    # Distinct timestamps ensure the failed note is first even on coarse clocks.
+    clock = (NOW + timedelta(seconds=index) for index in range(100))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: next(clock))
     first_id = "not_aaaaaaaaaaaaaa"
     second_id = "not_bbbbbbbbbbbbbb"
     metadata = [_metadata(first_id), _metadata(second_id)]

@@ -52,7 +52,7 @@ MATCHER_VERSION = 1
 DEFAULT_FIRST_SYNC_LOOKBACK_DAYS = 365
 DEFAULT_WATERMARK_OVERLAP = timedelta(days=1)
 DEFAULT_MEETING_TIME_TOLERANCE = timedelta(minutes=15)
-_MATCHER_READ_RETRY_DELAYS = (5, 15)
+_DATABASE_READ_RETRY_DELAYS = (5, 15)
 INTERNAL_EMAIL_DOMAINS = frozenset({
     "boundera.io",
     "getboundera.com",
@@ -145,6 +145,43 @@ class _StructuredNote:
     attendee_by_email: dict[str, dict[str, str]]
 
 
+def _read_with_recovery(read, *, label: str):
+    """Retry a fully materialized, read-only operation outside transactions.
+
+    The callback must construct fresh querysets and discard partial results.
+    Creation, matching, ingestion and checkpoint writes stay outside this loop.
+    """
+    attempts = len(_DATABASE_READ_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return read(), attempt - 1
+        except (OperationalError, InterfaceError) as exc:
+            if connection.in_atomic_block or (
+                connection.connection is not None and not connection.get_autocommit()
+            ):
+                raise
+            if isinstance(exc.__cause__, (InvalidAuthorizationSpecification, InvalidPassword)):
+                raise
+            if connection.connection is None:
+                if not isinstance(exc.__cause__, ConnectionTimeout):
+                    raise
+            elif connection.is_usable():
+                raise  # A query error on a healthy connection is not a disconnect.
+            if attempt == attempts:
+                raise OperationalError(
+                    f"Granola {label} read unavailable after {attempts} attempts; "
+                    "database connection lost or timed out. Ingestion is incomplete."
+                ) from None
+            connection.close()
+            delay = _DATABASE_READ_RETRY_DELAYS[attempt - 1]
+            logger.warning(
+                "Granola %s database connection unavailable; retrying "
+                "read in %ss (attempt %s of %s).",
+                label, delay, attempt + 1, attempts,
+            )
+            time.sleep(delay)
+
+
 class GranolaNoteMatcher:
     """In-memory CRM identity indexes shared by every note in one sync."""
 
@@ -158,38 +195,9 @@ class GranolaNoteMatcher:
         self.internal_emails = _default_internal_emails() | {
             _normalize_email(value) for value in internal_emails if value
         }
-        self.database_read_retries = 0
-        attempts = len(_MATCHER_READ_RETRY_DELAYS) + 1
-        for attempt in range(1, attempts + 1):
-            try:
-                self._load_indexes()
-                return
-            except (OperationalError, InterfaceError) as exc:
-                if connection.in_atomic_block or (
-                    connection.connection is not None and not connection.get_autocommit()
-                ):
-                    raise
-                if isinstance(exc.__cause__, (InvalidAuthorizationSpecification, InvalidPassword)):
-                    raise
-                if connection.connection is None:
-                    if not isinstance(exc.__cause__, ConnectionTimeout):
-                        raise
-                elif connection.is_usable():
-                    raise  # A query error on a healthy connection is not a disconnect.
-                if attempt == attempts:
-                    raise OperationalError(
-                        f"Granola matcher read unavailable after {attempts} attempts; "
-                        "database connection lost or timed out. Ingestion is incomplete."
-                    ) from None
-                connection.close()
-                delay = _MATCHER_READ_RETRY_DELAYS[attempt - 1]
-                self.database_read_retries += 1
-                logger.warning(
-                    "Granola matcher database connection unavailable; rebuilding "
-                    "read-only indexes in %ss (attempt %s of %s).",
-                    delay, attempt + 1, attempts,
-                )
-                time.sleep(delay)
+        _, self.database_read_retries = _read_with_recovery(
+            self._load_indexes, label="matcher",
+        )
 
     def _load_indexes(self):
         """Rebuild all read-only indexes, including queryset materialization.
@@ -637,19 +645,25 @@ def sync_granola_meeting_notes(
         raise ValueError("client_error must be a GranolaError")
 
     attempted_at = now or timezone.now()
-    if dry_run:
-        state = MeetingNoteSyncState.objects.filter(
+    state, state_read_retries = _read_with_recovery(
+        lambda: MeetingNoteSyncState.objects.filter(
             source=MeetingNote.Source.GRANOLA,
-        ).first()
-    else:
-        state, _ = MeetingNoteSyncState.objects.get_or_create(
-            source=MeetingNote.Source.GRANOLA,
-        )
+        ).first(),
+        label="sync-state",
+    )
+    if not dry_run:
+        if state is None:
+            # Retain the unique-source race guard, but never retry a call that
+            # might have created the row or lost its commit acknowledgement.
+            state, _ = MeetingNoteSyncState.objects.get_or_create(
+                source=MeetingNote.Source.GRANOLA,
+            )
         state.last_attempt_at = attempted_at
         state.save(update_fields={"last_attempt_at", "updated_at"})
 
     result = GranolaSyncResult(
         watermark_before=state.successful_watermark if state else None,
+        database_read_retries=state_read_retries,
     )
     if client is None:
         if client_error is None:
@@ -709,7 +723,7 @@ def sync_granola_meeting_notes(
         return result
 
     matcher = GranolaNoteMatcher(internal_emails=internal_emails)
-    result.database_read_retries = matcher.database_read_retries
+    result.database_read_retries += matcher.database_read_retries
     active_ids = {str(value) for value in active_opportunity_ids}
     source_changed_by_id: dict[str, bool] = {}
     metadata_notes_for_dry_run: dict[str, MeetingNote] = {}

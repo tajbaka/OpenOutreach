@@ -197,7 +197,8 @@ def test_note_write_failure_is_not_retried(monkeypatch, matcher_rows, read_datab
 
 
 @pytest.mark.parametrize("kind", ["query", "auth", "atomic", "manual_transaction"])
-def test_nonrecoverable_errors_never_discard_connection(monkeypatch, read_database, kind):
+@pytest.mark.parametrize("reader", ["matcher", "sync_state"])
+def test_nonrecoverable_errors_never_discard_connection(monkeypatch, read_database, kind, reader):
     database, transports, connector, sleep = read_database
     error = OperationalError("private error")
     if kind == "query":
@@ -212,7 +213,10 @@ def test_nonrecoverable_errors_never_discard_connection(monkeypatch, read_databa
     query = Mock(side_effect=error)
     monkeypatch.setattr(QuerySet, "__iter__", query)
     with pytest.raises(OperationalError) as caught:
-        granola_sync.GranolaNoteMatcher()
+        if reader == "matcher":
+            granola_sync.GranolaNoteMatcher()
+        else:
+            granola_sync.sync_granola_meeting_notes(client=None, dry_run=True)
     assert caught.value is error
     query.assert_called_once()
     transports[0].close.assert_not_called()
@@ -238,3 +242,168 @@ def test_typed_connection_timeout_during_reconnect_uses_same_budget(
     assert matcher.database_read_retries == 2
     assert connector.call_count == 3
     assert [call.args for call in sleep.call_args_list] == [(5,), (15,)]
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("failures,matcher_failures", [(1, 0), (2, 0), (3, 0), (1, 1)])
+def test_sync_state_read_recovers_after_phase_probe_without_replaying_work(
+    monkeypatch, matcher_rows, read_database, capsys, caplog,
+    apply, failures, matcher_failures,
+):
+    database, transports, connector, sleep = read_database
+    previous = timezone.now()
+    state = MeetingNoteSyncState.objects.create(
+        source=MeetingNote.Source.GRANOLA, successful_watermark=previous,
+        last_success_at=previous, last_attempt_at=previous,
+    )
+    gmail = Mock(return_value={"status": "refreshed"})
+    client = Mock(iter_notes=Mock(return_value=iter([])))
+    monkeypatch.setattr(sync_crm_v2_context, "_run_gmail_context", gmail)
+    monkeypatch.setattr(sync_crm_v2_context, "_private_discovery_candidates", lambda: [])
+    monkeypatch.setattr("linkedin.granola.build_granola_client", lambda **_kw: SimpleNamespace(
+        client=client, error=None,
+    ))
+    if matcher_failures:
+        interrupt_read(monkeypatch, database, model=Meeting, failures=matcher_failures)
+    original_fetch = QuerySet._fetch_all
+    queries = []
+
+    def fetch(query):
+        if query.model is not MeetingNoteSyncState or query._result_cache is not None:
+            return original_fetch(query)
+        database.ensure_connection()
+        assert database.is_usable()  # The probe succeeded before the failed SELECT.
+        queries.append(query)
+        original_fetch(query)
+        if len(queries) <= failures:
+            database.connection.closed = True
+            with database.cursor() as cursor:
+                cursor.execute("SELECT synthetic_sync_state")
+
+    saves = []
+    original_save = MeetingNoteSyncState.save
+
+    def save(instance, *args, **kwargs):
+        saves.append(set(kwargs.get("update_fields", ())))
+        return original_save(instance, *args, **kwargs)
+
+    monkeypatch.setattr(QuerySet, "_fetch_all", fetch)
+    monkeypatch.setattr(MeetingNoteSyncState, "save", save)
+    if failures == 3:
+        with pytest.raises(OperationalError, match="after 3 attempts") as caught:
+            call_command("sync_crm_v2_context", apply=apply)
+        assert "private" not in str(caught.value)
+        assert capsys.readouterr().out == ""
+        assert saves == []
+        client.iter_notes.assert_not_called()
+    else:
+        call_command("sync_crm_v2_context", apply=apply)
+        report = json.loads(capsys.readouterr().out)
+        assert report["granola"]["status"] == "success"
+        assert report["granola"]["database_read_retries"] == failures + matcher_failures
+        assert report["granola"]["watermark_before"] == previous.isoformat()
+        assert report["database_phase_checks"]["granola"]["reconnected"] is False
+        assert len(saves) == (2 if apply else 0)
+        client.iter_notes.assert_called_once()
+    gmail.assert_called_once()
+    assert len(queries) == min(failures + 1, 3)
+    assert len({id(query) for query in queries}) == len(queries)
+    assert connector.call_count == min(failures + 1, 3) + matcher_failures
+    assert [call.args for call in sleep.call_args_list] == (
+        [(5,), (15,)][:failures] + [(5,)][:matcher_failures]
+    )
+    for transport in transports[:-1]:
+        transport.close.assert_called_once()
+    assert "private" not in caplog.text
+    monkeypatch.setattr(QuerySet, "_fetch_all", original_fetch)
+    state.refresh_from_db()
+    if failures == 3 or not apply:
+        assert state.successful_watermark == state.last_success_at == previous
+        assert state.last_attempt_at == previous
+
+
+@pytest.mark.parametrize("stage", ["create", "attempt", "completion"])
+def test_sync_state_writes_are_never_retried(monkeypatch, read_database, stage):
+    database, _transports, connector, sleep = read_database
+    previous = timezone.now()
+    if stage != "create":
+        MeetingNoteSyncState.objects.create(
+            source=MeetingNote.Source.GRANOLA, successful_watermark=previous,
+            last_success_at=previous,
+        )
+    client = Mock(iter_notes=Mock(return_value=iter([])))
+    original_save = MeetingNoteSyncState.save
+    saves = []
+
+    def save(instance, *args, **kwargs):
+        fields = set(kwargs.get("update_fields", ()))
+        saves.append(fields)
+        if stage == "completion" and fields == {"last_attempt_at", "updated_at"}:
+            return original_save(instance, *args, **kwargs)
+        database.connection.closed = True
+        with database.cursor() as cursor:
+            cursor.execute("UPDATE synthetic_sync_state")
+
+    monkeypatch.setattr(MeetingNoteSyncState, "save", save)
+    with pytest.raises(OperationalError):
+        granola_sync.sync_granola_meeting_notes(client=client)
+    assert len(saves) == (2 if stage == "completion" else 1)
+    assert client.iter_notes.call_count == int(stage == "completion")
+    assert connector.call_count == 1
+    sleep.assert_not_called()
+    if stage == "create":
+        assert not MeetingNoteSyncState.objects.exists()
+    else:
+        state = MeetingNoteSyncState.objects.get(source=MeetingNote.Source.GRANOLA)
+        assert state.successful_watermark == state.last_success_at == previous
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_first_sync_state_lookup_retries_connection_timeouts(monkeypatch, read_database, dry_run):
+    database, _transports, connector, sleep = read_database
+    database.close()
+    connect = connector.side_effect
+    attempts = iter([False, False, True])
+
+    def reconnect():
+        if not next(attempts):
+            raise ConnectionTimeout("private connection details")
+        connect()
+
+    connector.side_effect = reconnect
+    original_fetch = QuerySet._fetch_all
+
+    def fetch(query):
+        if query.model is MeetingNoteSyncState:
+            database.ensure_connection()
+        return original_fetch(query)
+
+    monkeypatch.setattr(QuerySet, "_fetch_all", fetch)
+    result = granola_sync.sync_granola_meeting_notes(client=None, dry_run=dry_run)
+    assert result.status == MeetingNoteSyncState.Status.DISABLED
+    assert result.counts()["database_read_retries"] == 2
+    assert result.watermark_before is result.watermark_after is None
+    assert connector.call_count == 4  # Initial fixture connection, then three attempts.
+    assert [call.args for call in sleep.call_args_list] == [(5,), (15,)]
+    assert MeetingNoteSyncState.objects.count() == int(not dry_run)
+
+
+def test_sync_state_creation_retains_unique_source_race_guard(monkeypatch, read_database):
+    previous = timezone.now()
+    get_or_create = MeetingNoteSyncState.objects.get_or_create
+
+    def competing_creation(**kwargs):
+        # Another run creates the source after the read-only lookup found none.
+        MeetingNoteSyncState.objects.create(
+            source=MeetingNote.Source.GRANOLA,
+            successful_watermark=previous, last_success_at=previous,
+        )
+        return get_or_create(**kwargs)
+
+    create = Mock(side_effect=competing_creation)
+    monkeypatch.setattr(MeetingNoteSyncState.objects, "get_or_create", create)
+    result = granola_sync.sync_granola_meeting_notes(client=None)
+    create.assert_called_once_with(source=MeetingNote.Source.GRANOLA)
+    assert MeetingNoteSyncState.objects.count() == 1
+    assert result.watermark_before == previous
+    assert result.database_read_retries == 0
