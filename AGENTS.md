@@ -32,6 +32,13 @@ The daily contextual CRM reviews run on the Windows computer at 09:00 America/To
 
 ## Contextual CRM reviews
 
+**CRM publisher connection recovery:** `linkedin.crm_lock.crm_refresh_lock`
+retries only typed connection timeouts before requesting the lock: three attempts,
+5/15-second waits, and a dedicated connection timeout capped at 10 seconds.
+Retries log aggregate progress and discard the failed connection. Contention,
+lock SQL, protected review work and release are never retried. Exhaustion or
+lost lock ownership remains blocking; no write replay or completion exemption.
+
 **Contextual CRM native readback:** Use `crm.review_readback.verify_native_readback`
 for preflight and both post-write snapshot comparisons. Follow the scoped
 `ValueEdit` rules in `docs/review-completion-policy.md`: only planned literal
