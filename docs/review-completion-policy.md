@@ -28,6 +28,15 @@ optional process query does not establish an active competing review; actual
 evidence of an active owner still stops duplicate execution. Final locked precheck,
 operator-edit reconciliation and readback remain mandatory.
 
+The canonical `crm_refresh_lock` retries typed connection timeouts only before
+requesting the publisher lock, using three attempts with 5/15-second waits and
+a dedicated connection timeout capped at 10 seconds. It records aggregate retry
+progress without source or connection details. Lock SQL, contention, protected
+work and release never retry. Exhaustion remains a shared failure; a disconnect
+after acquisition still requires fresh locked reconciliation without write
+replay. Final source and native preflight must remain inside the acquired lock,
+after any connection wait, and completion still requires all checks below.
+
 Do not open a previous sandbox session's temporary transcript cache. Fetch needed
 exact transcripts again through the existing authorized Granola helper into a new
 private temporary directory writable by this worker. Never copy a denied cache

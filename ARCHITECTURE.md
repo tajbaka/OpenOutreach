@@ -1,5 +1,13 @@
 # Architecture
 
+**CRM publisher locking** uses `linkedin/crm_lock.py` and one dedicated database
+session. Before lock SQL, typed connection timeouts get at most three connection
+attempts with 5/15-second waits and a 10-second connection-timeout cap (shorter
+configured values are preserved). Failed connection attempts are closed; warnings
+contain only retry counts and delays. Authentication and other errors propagate.
+The retry scope excludes lock acquisition SQL, contention, the protected body
+and release; none can be replayed to recover ownership or declare completion.
+
 **Contextual CRM native readback** uses the pure `crm/review_readback.py` helper.
 It compares complete expected and observed native snapshots, excluding only
 CellData's derived display fields. Explicit value edits allow an omitted literal
