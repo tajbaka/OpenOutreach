@@ -77,6 +77,13 @@ def uuid(value):
         raise Stop("invalid_provider_id") from None
 
 
+def validated_thread_id(value):
+    # Instantly thread IDs are opaque; current IDs include non-UUID values.
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", value):
+        raise Hold("missing_or_invalid_thread_id")
+    return value
+
+
 def clean(value, limit=500):
     return re.sub(r"[\x00-\x1f\x7f]+", " ", str(value or "")).strip()[:limit]
 
@@ -160,7 +167,7 @@ def classify(email, baseline, active_senders):
         return "automated_subject"
     if not email.get("thread_id") or not email.get("lead"):
         raise Hold("missing_campaign_thread_or_lead")
-    uuid(email["thread_id"])
+    validated_thread_id(email["thread_id"])
     body_text(email)
     return None
 
@@ -231,7 +238,7 @@ class Instantly:
 
     def verify_thread(self, reply):
         for page in self.pages(campaign_id=CAMPAIGN, email_type="sent", preview_only="true",
-                               search="thread:" + uuid(reply["thread_id"])):
+                               search="thread:" + validated_thread_id(reply["thread_id"])):
             for sent in page:
                 if matches_prior_outreach(reply, sent):
                     return

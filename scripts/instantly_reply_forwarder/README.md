@@ -1,7 +1,8 @@
 # Instantly reply copies on the Windows computer
 
 A dedicated notification runner using the existing OpenOutreach Gmail OAuth.
-Fetching this branch does not install a task or activate any campaign.
+The runner is maintained on `main`. Fetching its code does not install a task or
+activate any campaign.
 
 ## What it does
 
@@ -59,12 +60,12 @@ Windows password in files, shell commands, chat, or the bundle.
 
 ## Fetch and prerequisites
 
-1. From the existing Windows OpenOutreach checkout, fetch the branch into a
+1. From the existing Windows OpenOutreach checkout, fetch `main` into a
    separate worktree. Keep the running checkout on its existing branch:
 
    ```powershell
-   git fetch origin codex/instantly-reply-forwarder
-   git worktree add --detach ../OpenOutreach-instantly-replies origin/codex/instantly-reply-forwarder
+   git fetch origin main
+   git worktree add --detach ../OpenOutreach-instantly-replies origin/main
    ```
 
    If that worktree already exists, inspect its branch/commit and local changes
@@ -73,8 +74,8 @@ Windows password in files, shell commands, chat, or the bundle.
    Keep this worktree at its installed commit while the task is enabled. Updating
    the runner is a separate reviewed change. The `--repo` argument and installer
    `-RepoRoot` point to the original checkout with the credentials and venv;
-   they do not point to the new code worktree. Do not merge this branch into the
-   live checkout merely to install the runner.
+   they do not point to the new code worktree. Do not pull or switch the live
+   checkout merely to install the runner.
 2. Use that checkout's existing `.venv/Scripts/python.exe` and dependencies.
    The runner imports `requests`, `python-dotenv`, and the existing
    `gmail.client.GmailClient`. Do not make a new OAuth integration or modify the
@@ -83,7 +84,7 @@ Windows password in files, shell commands, chat, or the bundle.
    `data/gmail/arian_boundera-token.json` and `INSTANTLY_API_KEY` in its existing
    `.env` (or process environment). The required Instantly access is campaigns
    read and emails read. Reuse the existing key, do not create another or expand
-   permissions. The branch contains **no secrets or OAuth tokens**.
+   permissions. The runner's committed files contain **no secrets or OAuth tokens**.
    If the key exists only on the Mac, copy it through an approved private channel
    into the Windows `.env`, without printing it or pasting it into a prompt.
 4. Keep this runner enabled on **one computer only**. State is local and bound to

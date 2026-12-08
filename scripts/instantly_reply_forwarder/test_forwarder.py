@@ -98,6 +98,38 @@ class ForwarderTests(unittest.TestCase):
         email = {**reply(), "body": {"text": "No thanks. Please remove me."}}
         self.assertIsNone(f.classify(email, BASELINE, f.SENDERS))
 
+    def test_opaque_thread_reply_is_verified_and_copied_once(self):
+        thread_id = "0b-testThread_9-f"
+        email = {**reply(), "thread_id": thread_id}
+        sent = {**email, "ue_type": 1, "timestamp_email": "2026-12-07T14:00:00Z",
+                "to_address_email_list": email["lead"]}
+        searches = []
+        api = f.Instantly("test-only")
+
+        def get(path, params=None):
+            if path == "emails/" + MESSAGE_ID:
+                return email
+            self.assertEqual(path, "emails")
+            if params["email_type"] == "received":
+                return {"items": [{"id": MESSAGE_ID}]}
+            self.assertEqual(params["email_type"], "sent")
+            searches.append(params["search"])
+            return {"items": [sent]}
+
+        api.get = get
+        gmail = FakeGmail()
+        f.run_once(api, self.ledger, f.SENDERS, lambda: gmail)
+        f.run_once(api, self.ledger, f.SENDERS, lambda: gmail)
+        self.assertEqual(searches, ["thread:" + thread_id])
+        self.assertEqual(gmail.submissions, 1)
+        self.assertEqual(self.ledger.row(MESSAGE_ID)["state"], "sent")
+
+    def test_invalid_thread_ids_are_held_before_thread_lookup(self):
+        for thread_id in [None, "", 123, "thread:other", "a b", "a\nb", "x" * 256]:
+            with self.subTest(thread_id=thread_id):
+                with self.assertRaises(f.Hold):
+                    f.classify({**reply(), "thread_id": thread_id}, BASELINE, f.SENDERS)
+
     def test_copy_has_fixed_recipient_and_no_prospect_reply_to(self):
         msg = f.notification(reply())
         self.assertEqual(str(msg["To"]), f.DESTINATION)
