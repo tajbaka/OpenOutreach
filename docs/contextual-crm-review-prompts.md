@@ -107,16 +107,23 @@ If a required file is missing, safely update the checkout before recreating it.
 > as `excluded: vendor relationship`, not fulfilled, and do not recreate them;
 > never keep one as unqualified or low priority. Keep no vendor name list.
 > Website resource requests (guide, template or other download forms) are out
-> of scope and create no item; website demo requests stay in. Archive existing
-> resource-request-only rows as excluded, not fulfilled, and do not recreate them.
+> of scope and create no item; eligible open website demo requests stay in at
+> automatic High priority, even while identity, company or use case is unverified.
+> Always include the exact original submitted email in Person, alongside the
+> verified name or an unverified label, and retain it per item in hidden evidence
+> and grouped rows. Never guess a replacement address or infer identity from it.
+> Preserve verification holds, bounce warnings, waiting states and future dates.
+> Archive existing resource-request-only rows as excluded, not fulfilled, and
+> do not recreate them.
 > Priority, Status and Context are each filled automatically unless the user
 > overwrote them; follow the runbook's override section. Compare each cell with
 > the value this review last wrote (hidden Evidence `display_baseline`): equal
 > means automatic and is refreshed, `Auto` or blank hands it back, anything else
 > is the user's and is kept exactly while the automatic value is kept privately.
 > Priority is High/Medium/Low and is the first sort key; the automatic tier is
-> High for buyers at Evaluation or later, Medium for other buyers, Low for
-> partners and unqualified rows, and the ranking order applies inside a tier.
+> High for eligible open website demo requests and buyers at Evaluation or later,
+> Medium for other buyers, Low for other partners and unqualified rows, and the
+> ranking order applies inside a tier. Explicit user Priority overrides still win.
 > In Status, `Done` archives the item as operator marked done and removes it,
 > `Done 2` or a changed numbered line applies to that item only, `In progress`
 > keeps it without extra reminders, `Not relevant` archives it as operator

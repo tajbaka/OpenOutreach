@@ -160,7 +160,15 @@ asks for a guide, template, checklist or other downloadable resource creates
 no Owe, Follow-up or Verify item, whether or not the resource exists, the
 requester is identified or the address matches a known contact. Do not add a
 "respond with availability" or "verify prior handling" task for it. A website
-demo request stays eligible under the normal rules. When one submission or
+demo request stays eligible under the normal rules and receives automatic
+**High** priority while its demo-related action remains open, even when the
+requester's identity, company or use case is unverified. Keep verification
+holds, bounce warnings, waiting states and future review dates; High is not
+permission to send or proof of a qualified buyer. Always include the exact
+email from the original demo submission in **Person**, beside a verified name
+when available or an explicit unverified label otherwise. Preserve that address
+in each hidden action item's evidence and in grouped Person entries; do not
+infer a name/company from it or substitute another address. When one submission or
 person has both, keep only the demo item. This covers form submissions only:
 material a person asks for in a real email, LinkedIn or meeting conversation
 is still an Owe item. Archive any existing row or item that exists only
@@ -466,10 +474,13 @@ first sort key: every High row sorts above every Medium row, and every Medium
 row above every Low row. The automatic value follows the fixed ranking below,
 so automatic rows sort exactly as that ranking says:
 
-- **High:** buyer rows at Evaluation, Sandbox/Pilot, Commercial or
-  Procurement/Legal.
-- **Medium:** buyer rows at Prospecting, Discovery or Demo Planning.
-- **Low:** potential-partner and unqualified rows.
+- **High:** eligible open website demo requests, including those with
+  unverified identity or use case, and buyer rows at Evaluation, Sandbox/Pilot,
+  Commercial or Procurement/Legal. A grouped row containing an open website
+  demo item takes High unless the user explicitly overrides its Priority.
+- **Medium:** other buyer rows at Prospecting, Discovery or Demo Planning.
+- **Low:** other potential-partner and unqualified rows. Unverified identity
+  does not demote an eligible open website demo request.
 
 A user value moves the row into that tier; inside a tier, rows keep the
 ranking order (group, then stage, then judgment), so a partner row set to
