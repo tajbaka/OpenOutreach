@@ -33,14 +33,6 @@ def validate_discovery_settings() -> None:
             f"Unknown ACTIVE_TIMEZONE: {conf.ACTIVE_TIMEZONE!r}",
         ) from exc
 
-    if (
-        conf.ENABLE_PROFILE_DISCOVERY
-        and (not conf.LLM_API_KEY or not conf.AI_MODEL)
-    ):
-        raise DiscoveryConfigurationError(
-            "LLM_API_KEY and AI_MODEL are required when profile discovery is enabled",
-        )
-
     positive = {
         "DISCOVERY_DAILY_LIMIT": conf.DISCOVERY_DAILY_LIMIT,
         "DISCOVERY_MAX_CARDS_PER_RUN": conf.DISCOVERY_MAX_CARDS_PER_RUN,
@@ -71,11 +63,6 @@ def validate_discovery_settings() -> None:
     for name, value in positive.items():
         if value <= 0:
             raise DiscoveryConfigurationError(f"{name} must be positive")
-
-    if not 0 <= conf.DISCOVERY_VISIT_SCORE_THRESHOLD <= 100:
-        raise DiscoveryConfigurationError(
-            "DISCOVERY_VISIT_SCORE_THRESHOLD must be between 0 and 100",
-        )
 
     if (
         conf.DISCOVERY_PROFILE_DELAY_MIN_SECONDS

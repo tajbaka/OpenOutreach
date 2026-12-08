@@ -369,7 +369,7 @@ def load_discovery_targets(sender: str) -> tuple[DiscoveryTarget, ...]:
     Discovery metadata lives alongside that sender's existing outbound
     channels in ``icp_messages.json``. A missing ``discovery`` block means
     disabled. Enabled blocks must provide a non-empty profile description used
-    by the lightweight recommendation-card screen.
+    as reference criteria for operator-led Codex review, not automated scoring.
     """
     messages = load_icp_messages(sender)
     targets: list[DiscoveryTarget] = []

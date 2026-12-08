@@ -576,15 +576,17 @@ is disabled; empty connect-task retries and their pacing catch-up do not block
 this handoff. On configured rest days it may run at any hour. Each bounded unit
 reads source-specific `/mynetwork/grow/` recommendation sections
 and one depth-1 `More profiles for you` hop, skips self/existing CRM/existing
-discovery/suppressed profiles, runs a structured best-ICP score screen against
-enabled ICP descriptions, opens only cards at or above
-`DISCOVERY_VISIT_SCORE_THRESHOLD`, canonicalizes whitespace/control-character
-wrapped returned profile IDs before validation, skips malformed screening
-batches fail-closed, and stores a fetched Voyager profile in
-`LinkedInDiscoveryLead`. `DISCOVERY_DAILY_LIMIT` (default 25) counts only new
-rows per sender/local day; independent card/section/scroll/profile-visit/
-no-match/run-time caps bound low-yield browsing. This lane never creates
-CRM Leads, Deals, Messages, connection requests, or other outbound state.
+discovery/suppressed profiles, and stores fetched Voyager profiles in
+`LinkedInDiscoveryLead` without LLM scoring or qualification. New rows have a
+blank `potential_icp` and unreviewed source-card evidence in
+`profile_data.discovery_collection`; existing classifications remain unchanged.
+No Gemini/model API key is required for this lane. The user filters collected
+candidates with the read-only export and Codex workflow in
+`docs/discovery-codex-review.md`; review does not authorize enrollment or sends.
+`DISCOVERY_DAILY_LIMIT` (default 25) counts only new rows per sender/local day;
+independent card/section/scroll/profile-visit/duplicate-or-suppressed/run-time
+caps bound browsing. This lane never creates CRM Leads, Deals, Messages,
+connection requests, or other outbound state.
 
 ## Architecture (quick reference)
 

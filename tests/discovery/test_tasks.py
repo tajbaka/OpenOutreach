@@ -5,19 +5,17 @@ import pytest
 from django.utils import timezone
 
 from linkedin import conf, icp_outbound
-from linkedin.exceptions import DiscoveryScreeningError
 from linkedin.discovery.collector import (
     _hard_stop_before_visit,
     _mynetwork_card_budget,
     _scan_stop_reason,
-    _screen_new_cards,
+    _collect_new_cards,
     enqueue_discovery,
     reconcile_discovery_tasks,
     fresh_discovery_payload,
     handle_discovery,
     save_discovery_profile,
 )
-from linkedin.discovery.screening import DiscoveryScreenDecision
 from linkedin.discovery.sources.base import DiscoveryCard
 from linkedin.discovery.sources.recommendation_common import (
     RecommendationSourceResult,
@@ -28,8 +26,8 @@ from linkedin.models import LinkedInDiscoveryLead, Task
 def _configure(monkeypatch, tmp_path):
     monkeypatch.setattr(conf, "ENABLE_PROFILE_DISCOVERY", True)
     monkeypatch.setattr(conf, "ENABLE_ACTIVE_HOURS", True)
-    monkeypatch.setattr(conf, "LLM_API_KEY", "test-key")
-    monkeypatch.setattr(conf, "AI_MODEL", "test-model")
+    monkeypatch.setattr(conf, "LLM_API_KEY", "")
+    monkeypatch.setattr(conf, "AI_MODEL", "")
     monkeypatch.setattr(conf, "ACTIVE_TIMEZONE", "UTC")
     monkeypatch.setattr(conf, "ACTIVE_END_HOUR", 17)
     monkeypatch.setattr(conf, "DISCOVERY_DAILY_LIMIT", 25)
@@ -139,17 +137,6 @@ def test_discovery_task_scans_visits_and_saves(
             _card("queued-discovery"),
         ),
     )
-    monkeypatch.setattr(
-        "linkedin.discovery.collector.screen_cards",
-        lambda cards, targets: {
-            card.public_identifier: DiscoveryScreenDecision(
-                public_identifier=card.public_identifier,
-                should_visit=True,
-                potential_icp="CSPs",
-            )
-            for card in cards
-        },
-    )
     monkeypatch.setattr("linkedin.discovery.collector.search_profile", lambda *a, **k: None)
     monkeypatch.setattr("linkedin.discovery.collector.PlaywrightLinkedinAPI", _API)
     _patch_empty_profile_recommendations(monkeypatch)
@@ -176,8 +163,10 @@ def test_discovery_task_scans_visits_and_saves(
         task_type=Task.TaskType.DISCOVERY,
         status=Task.Status.PENDING,
     )
+    assert row.profile_data["discovery_collection"]["review_status"] == "unreviewed"
+    assert row.profile_data["discovery_collection"]["card"]["public_identifier"] == "discovered-jane"
     assert row.stored_by_operator == "testuser@example.com"
-    assert row.potential_icp == "CSPs"
+    assert row.potential_icp == ""
     assert task.payload["cards_scanned"] == 2
     assert task.payload["sections_scanned"] == 1
     assert task.payload["scroll_rounds"] == 1
@@ -206,16 +195,6 @@ def test_daily_limit_stops_and_schedules_next_day(
     monkeypatch.setattr(
         "linkedin.discovery.collector.collect_mynetwork_recommendations",
         lambda *args, **kwargs: _network_result(_card("daily-limit-profile")),
-    )
-    monkeypatch.setattr(
-        "linkedin.discovery.collector.screen_cards",
-        lambda cards, targets: {
-            cards[0].public_identifier: DiscoveryScreenDecision(
-                public_identifier=cards[0].public_identifier,
-                should_visit=True,
-                potential_icp="CSPs",
-            ),
-        },
     )
     monkeypatch.setattr("linkedin.discovery.collector.search_profile", lambda *a, **k: None)
     monkeypatch.setattr("linkedin.discovery.collector.PlaywrightLinkedinAPI", _API)
@@ -253,19 +232,12 @@ def test_sparse_results_stop_at_no_match_cap(
     monkeypatch.setattr(conf, "DISCOVERY_MAX_CONSECUTIVE_NO_MATCHES", 2)
     cards = [_card(f"reject-{index}") for index in range(3)]
     monkeypatch.setattr(
-        "linkedin.discovery.collector.collect_mynetwork_recommendations",
-        lambda *args, **kwargs: _network_result(*cards),
+        "linkedin.discovery.collector.known_profile_reason",
+        lambda card: "suppressed",
     )
     monkeypatch.setattr(
-        "linkedin.discovery.collector.screen_cards",
-        lambda cards, targets: {
-            card.public_identifier: DiscoveryScreenDecision(
-                public_identifier=card.public_identifier,
-                should_visit=False,
-                potential_icp="",
-            )
-            for card in cards
-        },
+        "linkedin.discovery.collector.collect_mynetwork_recommendations",
+        lambda *args, **kwargs: _network_result(*cards),
     )
     monkeypatch.setattr(
         "linkedin.discovery.collector.next_discovery_day_start",
@@ -504,106 +476,29 @@ def test_run_time_cap_stops_before_opening_another_profile(
 
 
 @pytest.mark.django_db
-def test_duplicate_cards_are_screened_once_per_run(
-    fake_session,
-    monkeypatch,
-    tmp_path,
-):
+def test_collection_deduplicates_without_qualification(fake_session, monkeypatch, tmp_path):
     _configure(monkeypatch, tmp_path)
-    duplicate = _card("same-recommendation")
-    monkeypatch.setattr(
-        "linkedin.discovery.collector.collect_mynetwork_recommendations",
-        lambda *args, **kwargs: _network_result(duplicate, duplicate),
-    )
-    screened = []
-
-    def _screen(cards, targets):
-        screened.extend(card.public_identifier for card in cards)
-        return {
-            card.public_identifier: DiscoveryScreenDecision(
-                public_identifier=card.public_identifier,
-                should_visit=False,
-                potential_icp="",
-            )
-            for card in cards
-        }
-
-    monkeypatch.setattr("linkedin.discovery.collector.screen_cards", _screen)
-    monkeypatch.setattr(
-        "linkedin.discovery.collector.next_discovery_day_start",
-        lambda now=None: timezone.now() + timedelta(days=1),
-    )
-    task = Task.objects.create(
-        task_type=Task.TaskType.DISCOVERY,
-        status=Task.Status.RUNNING,
-        scheduled_at=timezone.now(),
-        payload=fresh_discovery_payload("testuser@example.com"),
-    )
-
-    handle_discovery(task, fake_session)
-
-    assert screened == ["same-recommendation"]
-    task.refresh_from_db()
-    assert task.payload["cards_scanned"] == 1
+    payload = fresh_discovery_payload("testuser@example.com")
+    cards = [_card("same"), _card("same"), _card("other")]
+    collected = _collect_new_cards(cards=cards, payload=payload)
+    assert [card.public_identifier for card in collected] == ["same", "other"]
+    assert all(card.potential_icp == "" for card in collected)
+    assert payload["cards_scanned"] == 2
+    assert _collect_new_cards(cards=cards, payload=payload) == []
 
 
 @pytest.mark.django_db
-def test_recommendation_screening_is_batched(
-    fake_session,
-    monkeypatch,
-    tmp_path,
-):
+def test_collection_reserves_capacity_for_pending_cards(fake_session, monkeypatch, tmp_path):
     _configure(monkeypatch, tmp_path)
-    batch_sizes = []
-
-    def _screen(cards, targets):
-        batch_sizes.append(len(cards))
-        return {
-            card.public_identifier: DiscoveryScreenDecision(
-                public_identifier=card.public_identifier,
-                should_visit=False,
-                potential_icp="",
-            )
-            for card in cards
-        }
-
-    monkeypatch.setattr("linkedin.discovery.collector.screen_cards", _screen)
+    monkeypatch.setattr(conf, "DISCOVERY_DAILY_LIMIT", 3)
     payload = fresh_discovery_payload("testuser@example.com")
-
-    _screen_new_cards(
-        cards=[_card(f"batch-{index}") for index in range(21)],
-        payload=payload,
-        targets=icp_outbound.load_discovery_targets("testuser@example.com"),
+    payload["pending_cards"] = [_card("pending").to_payload()]
+    collected = _collect_new_cards(
+        cards=[_card(f"candidate-{i}") for i in range(10)], payload=payload,
     )
-
-    assert batch_sizes == [5, 5, 5, 5, 1]
-
-
-@pytest.mark.django_db
-def test_malformed_screening_batch_is_skipped_fail_closed(
-    fake_session,
-    monkeypatch,
-    tmp_path,
-):
-    _configure(monkeypatch, tmp_path)
-
-    def _screen(cards, targets):
-        raise DiscoveryScreeningError(
-            "Screening returned unknown profile 'not-in-this-batch'",
-        )
-
-    monkeypatch.setattr("linkedin.discovery.collector.screen_cards", _screen)
-    payload = fresh_discovery_payload("testuser@example.com")
-
-    matches = _screen_new_cards(
-        cards=[_card(f"bad-batch-{index}") for index in range(5)],
-        payload=payload,
-        targets=icp_outbound.load_discovery_targets("testuser@example.com"),
-    )
-
-    assert matches == []
-    assert payload["cards_scanned"] == 5
-    assert payload["consecutive_no_matches"] == 5
+    assert len(collected) == 2
+    monkeypatch.setattr(conf, "DISCOVERY_MAX_PROFILE_VISITS_PER_RUN", 1)
+    assert _collect_new_cards(cards=[_card("overflow")], payload=payload) == []
 
 
 def test_mynetwork_budget_reserves_capacity_for_profile_recommendations(
@@ -643,17 +538,6 @@ def test_depth_zero_queue_stays_ahead_of_one_hop_recommendations(
     monkeypatch.setattr(
         "linkedin.discovery.collector.collect_mynetwork_recommendations",
         lambda *args, **kwargs: _network_result(first, second),
-    )
-    monkeypatch.setattr(
-        "linkedin.discovery.collector.screen_cards",
-        lambda cards, targets: {
-            card.public_identifier: DiscoveryScreenDecision(
-                public_identifier=card.public_identifier,
-                should_visit=True,
-                potential_icp="CSPs",
-            )
-            for card in cards
-        },
     )
     monkeypatch.setattr(
         "linkedin.discovery.collector.search_profile",
@@ -729,4 +613,4 @@ def test_depth_one_profile_does_not_expand_recommendations(
     handle_discovery(task, fake_session)
 
     row = LinkedInDiscoveryLead.objects.get(public_identifier="depth-one")
-    assert row.potential_icp == "CSPs"
+    assert row.potential_icp == ""

@@ -192,9 +192,8 @@ def test_invalid_limit_configuration_fails(monkeypatch, field, value):
         discovery_limits()
 
 
-def test_discovery_requires_llm_configuration(monkeypatch):
+def test_discovery_needs_no_llm_configuration(monkeypatch):
     _configure(monkeypatch)
     monkeypatch.setattr(conf, "LLM_API_KEY", "")
-
-    with pytest.raises(DiscoveryConfigurationError, match="LLM_API_KEY and AI_MODEL"):
-        discovery_limits()
+    monkeypatch.setattr(conf, "AI_MODEL", "")
+    assert discovery_limits().max_cards == 200

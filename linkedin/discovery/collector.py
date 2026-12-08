@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -26,7 +26,6 @@ from linkedin.discovery.config import (
     next_discovery_day_start,
 )
 from linkedin.discovery.limits import remaining_today, saved_today
-from linkedin.discovery.screening import screen_cards
 from linkedin.discovery.sources.base import DiscoveryCard
 from linkedin.discovery.sources.mynetwork_recommendations import (
     collect_mynetwork_recommendations,
@@ -36,14 +35,10 @@ from linkedin.discovery.sources.profile_recommendations import (
 )
 from linkedin.exceptions import (
     AuthenticationError,
-    DiscoveryScreeningError,
     DiscoverySurfaceError,
     SkipProfile,
 )
-from linkedin.icp_outbound import (
-    DiscoveryTarget,
-    load_discovery_targets,
-)
+from linkedin.icp_outbound import load_discovery_targets
 from linkedin.models import (
     LinkedInDiscoveryLead,
     LinkedInProfile,
@@ -53,8 +48,6 @@ from linkedin.operators import resolve_operator
 from linkedin.suppression import lead_suppression_match
 
 logger = logging.getLogger(__name__)
-
-DISCOVERY_SCREEN_BATCH_SIZE = 5
 
 
 @dataclass(frozen=True)
@@ -576,13 +569,12 @@ def _queue_continuation_or_next_day(
     _create_pending_task(payload, scheduled_at)
 
 
-def _screen_new_cards(
+def _collect_new_cards(
     *,
     cards: list[DiscoveryCard] | tuple[DiscoveryCard, ...],
     payload: dict,
-    targets: tuple[DiscoveryTarget, ...],
 ) -> list[DiscoveryCard]:
-    """Deduplicate, skip, and lightly screen one bounded recommendation batch."""
+    """Queue unseen candidates without model scoring or ICP qualification."""
     limits = discovery_limits()
     seen = {
         _canonical_public_identifier(value)
@@ -590,78 +582,16 @@ def _screen_new_cards(
         if _canonical_public_identifier(value)
     }
     operator = (payload.get("operator") or "").strip()
-    match_capacity = min(
-        max(limits.max_profile_visits - payload["profile_visits"], 0),
-        remaining_today(operator) if operator else limits.max_profile_visits,
+    # Existing pending cards already reserve visits and daily storage slots.
+    reserved = len(payload.get("pending_cards") or [])
+    capacity = min(
+        max(limits.max_profile_visits - payload["profile_visits"] - reserved, 0),
+        max(remaining_today(operator) - reserved, 0),
     )
-    if match_capacity <= 0:
-        payload["seen_public_identifiers"] = sorted(seen)
-        payload["stop_after_pending"] = "profile_visit_limit_reached"
-        return []
-
-    matches: list[DiscoveryCard] = []
-    pending_batch: list[DiscoveryCard] = []
-
-    def flush_batch() -> bool:
-        if not pending_batch:
-            return False
-        try:
-            decisions = screen_cards(pending_batch, targets)
-        except DiscoveryScreeningError as exc:
-            logger.warning(
-                "Discovery screening rejected batch of %d card(s); skipping batch: %s",
-                len(pending_batch),
-                exc,
-            )
-            payload["consecutive_no_matches"] += len(pending_batch)
-            pending_batch.clear()
-            if (
-                payload["consecutive_no_matches"]
-                >= limits.max_consecutive_no_matches
-            ):
-                payload["stop_after_pending"] = (
-                    "consecutive_no_match_limit_reached"
-                )
-                return True
-            return False
-        for card in pending_batch:
-            public_identifier = _canonical_public_identifier(card.public_identifier)
-            decision = decisions[public_identifier]
-            if decision.should_visit:
-                payload["consecutive_no_matches"] = 0
-                matches.append(
-                    DiscoveryCard(
-                        public_identifier=card.public_identifier,
-                        linkedin_url=card.linkedin_url,
-                        name=card.name,
-                        headline=card.headline,
-                        company_name=card.company_name,
-                        source_context=card.source_context,
-                        potential_icp=decision.potential_icp,
-                        source_kind=card.source_kind,
-                        source_section=card.source_section,
-                        source_profile_public_identifier=(
-                            card.source_profile_public_identifier
-                        ),
-                        recommendation_depth=card.recommendation_depth,
-                    ),
-                )
-                if len(matches) >= match_capacity:
-                    return True
-            else:
-                payload["consecutive_no_matches"] += 1
-            if (
-                payload["consecutive_no_matches"]
-                >= limits.max_consecutive_no_matches
-            ):
-                payload["stop_after_pending"] = (
-                    "consecutive_no_match_limit_reached"
-                )
-                return True
-        pending_batch.clear()
-        return False
-
+    candidates = []
     for card in cards:
+        if len(candidates) >= capacity:
+            break
         public_identifier = _canonical_public_identifier(card.public_identifier)
         if not public_identifier or public_identifier in seen:
             continue
@@ -670,26 +600,16 @@ def _screen_new_cards(
             break
         seen.add(public_identifier)
         payload["cards_scanned"] += 1
-        reason = known_profile_reason(card)
-        if reason:
+        if known_profile_reason(card):
             payload["consecutive_no_matches"] += 1
-            if (
-                payload["consecutive_no_matches"]
-                >= limits.max_consecutive_no_matches
-            ):
-                payload["stop_after_pending"] = (
-                    "consecutive_no_match_limit_reached"
-                )
+            if payload["consecutive_no_matches"] >= limits.max_consecutive_no_matches:
+                payload["stop_after_pending"] = "consecutive_no_match_limit_reached"
                 break
             continue
-        pending_batch.append(card)
-        if len(pending_batch) >= DISCOVERY_SCREEN_BATCH_SIZE and flush_batch():
-            break
-
+        payload["consecutive_no_matches"] = 0
+        candidates.append(replace(card, potential_icp=""))
     payload["seen_public_identifiers"] = sorted(seen)
-    if len(matches) < match_capacity:
-        flush_batch()
-    return matches
+    return candidates
 
 
 def _visit_one(
@@ -698,12 +618,7 @@ def _visit_one(
     operator: str,
     card: DiscoveryCard,
     payload: dict,
-    enabled_icps: set[str],
 ) -> DiscoveryVisitResult:
-    if card.potential_icp not in enabled_icps:
-        return DiscoveryVisitResult(
-            DiscoverySaveResult(False, False, "invalid_potential_icp"),
-        )
     skip_reason = known_profile_reason(card)
     if skip_reason:
         return DiscoveryVisitResult(DiscoverySaveResult(False, False, skip_reason))
@@ -742,8 +657,15 @@ def _visit_one(
     save_result = save_discovery_profile(
         linkedin_profile=session.linkedin_profile,
         operator=operator,
-        potential_icp=card.potential_icp,
-        profile=profile,
+        potential_icp="",
+        profile={
+            **profile,
+            "discovery_collection": {
+                "version": 1,
+                "review_status": "unreviewed",
+                "card": replace(card, potential_icp="").to_payload(),
+            },
+        },
     )
     if (
         not save_result.created
@@ -781,7 +703,6 @@ def _process_pending_card(
     task: Task,
     session,
     payload: dict,
-    targets: tuple[DiscoveryTarget, ...],
     *,
     now: datetime,
 ) -> None:
@@ -804,7 +725,6 @@ def _process_pending_card(
         operator=operator,
         card=card,
         payload=payload,
-        enabled_icps={target.icp for target in targets},
     )
     result = visit.save
     if result.created:
@@ -818,23 +738,21 @@ def _process_pending_card(
         payload["consecutive_scrolls_without_new_cards"] = (
             visit.related_empty_scrolls
         )
-        related_matches = _screen_new_cards(
+        related_candidates = _collect_new_cards(
             cards=visit.related_cards,
             payload=payload,
-            targets=targets,
         )
-        pending.extend(card.to_payload() for card in related_matches)
+        pending.extend(card.to_payload() for card in related_candidates)
         payload["pending_cards"] = pending
         if not payload.get("stop_after_pending"):
             cap_reason = _scan_stop_reason(payload)
             if cap_reason:
                 payload["stop_after_pending"] = cap_reason
     logger.info(
-        "Discovery profile operator=%s profile=%s icp=%s result=%s "
+        "Discovery profile operator=%s profile=%s result=%s "
         "saved_today=%d/%d",
         operator,
         card.public_identifier,
-        card.potential_icp,
         result.reason,
         saved_today(operator),
         conf.DISCOVERY_DAILY_LIMIT,
@@ -905,7 +823,7 @@ def handle_discovery(task: Task, session, qualifiers=None) -> None:
         payload["run_started_at"] = now.isoformat()
 
     if payload.get("pending_cards"):
-        _process_pending_card(task, session, payload, targets, now=now)
+        _process_pending_card(task, session, payload, now=now)
         return
 
     hard_stop = _hard_stop_before_visit(
@@ -966,12 +884,11 @@ def handle_discovery(task: Task, session, qualifiers=None) -> None:
             section_headings.append(heading)
     payload["section_headings"] = section_headings
 
-    pending_matches = _screen_new_cards(
+    pending_candidates = _collect_new_cards(
         cards=source_result.cards,
         payload=payload,
-        targets=targets,
     )
-    payload["pending_cards"] = [card.to_payload() for card in pending_matches]
+    payload["pending_cards"] = [card.to_payload() for card in pending_candidates]
     if not payload.get("stop_after_pending"):
         payload["stop_after_pending"] = (
             "recommendation_source_exhausted"
@@ -981,20 +898,20 @@ def handle_discovery(task: Task, session, qualifiers=None) -> None:
 
     logger.info(
         "Discovery scan operator=%s sections=%d scrolls=%d cards=%d "
-        "matches=%d totals(cards=%d sections=%d no_match=%d) stop=%s",
+        "candidates=%d totals(cards=%d sections=%d no_match=%d) stop=%s",
         operator,
         source_result.sections_scanned,
         source_result.scroll_rounds,
         len(source_result.cards),
-        len(pending_matches),
+        len(pending_candidates),
         payload["cards_scanned"],
         payload["sections_scanned"],
         payload["consecutive_no_matches"],
         source_result.stop_reason,
     )
 
-    if pending_matches:
-        _process_pending_card(task, session, payload, targets, now=timezone.now())
+    if pending_candidates:
+        _process_pending_card(task, session, payload, now=timezone.now())
         return
     if payload.get("stop_after_pending"):
         _finish_for_day(
